@@ -337,6 +337,87 @@ def test_apply_snapshot_creates_missing_nodes():
     assert root.children == ["new-child"]
 
 
+def test_snapshot_includes_type_for_subclass():
+    class Base(Model):
+        uuid = field.identifier()
+        name = field.String()
+        children = field.Children(lambda: Base)
+
+    class Extended(Base):
+        extra = field.String(default="")
+
+    root = Base(uuid="root-typed", name="root")
+    child = Extended(uuid="ext-typed", name="extended", extra="value")
+    root.children = ["ext-typed"]
+
+    snap = root.snapshot()
+    child_snap = snap["children"][0]
+    assert child_snap["$type"] == "Extended"
+    assert child_snap["extra"] == "value"
+
+
+def test_snapshot_no_type_for_same_class():
+    class Base(Model):
+        uuid = field.identifier()
+        name = field.String()
+        children = field.Children(lambda: Base)
+
+    root = Base(uuid="root-no-type", name="root")
+    child = Base(uuid="child-no-type", name="child")
+    root.children = ["child-no-type"]
+
+    snap = root.snapshot()
+    child_snap = snap["children"][0]
+    assert "$type" not in child_snap
+
+
+def test_apply_snapshot_with_registry():
+    class Base(Model):
+        uuid = field.identifier()
+        name = field.String()
+        children = field.Children(lambda: Base)
+
+    class Extended(Base):
+        extra = field.String(default="")
+
+    root = Base(uuid="root2", name="root")
+    snap = root.snapshot()
+    snap["children"] = [
+        {"uuid": "ext-child", "name": "typed-child", "extra": "wow",
+         "$type": "Extended", "children": []},
+    ]
+
+    apply_snapshot(root, snap, model_registry={"Extended": Extended})
+
+    child = root.resolve("ext-child")
+    assert child is not None
+    assert child.name == "typed-child"
+    assert isinstance(child, Extended)
+    assert child.extra == "wow"
+
+
+def test_apply_snapshot_registry_fallback_to_factory():
+    """When no $type is provided, registry lookup is skipped and
+    factory is used as a fallback."""
+    class Base(Model):
+        uuid = field.identifier()
+        name = field.String()
+        children = field.Children(lambda: Base)
+
+    root = Base(uuid="root3", name="root")
+    snap = root.snapshot()
+    snap["children"] = [
+        {"uuid": "no-type-child", "name": "no-type", "children": []},
+    ]
+
+    apply_snapshot(root, snap, model_registry={"Extended": type(None)})
+
+    child = root.resolve("no-type-child")
+    assert child is not None
+    assert isinstance(child, Base)
+    assert child.name == "no-type"
+
+
 def test_identity_map_snapshot():
     class Node(Model):
         uuid = field.identifier()

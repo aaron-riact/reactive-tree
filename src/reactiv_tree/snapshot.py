@@ -55,7 +55,15 @@ def get_snapshot(
                     kids.append({"$ref": cid})
                 else:
                     seen.add(cid)
-                    kids.append(get_snapshot(child, seen=seen))
+                    child_snap = get_snapshot(child, seen=seen)
+                    # Include $type when child class differs from
+                    # the factory's return type (heterogeneous tree).
+                    factory = getattr(field_desc, "factory", None)
+                    if factory is not None:
+                        factory_cls = factory()
+                        if type(child) is not factory_cls:
+                            child_snap["$type"] = type(child).__name__
+                    kids.append(child_snap)
             result[name] = kids
         elif field_desc.kind in _FIELD_TYPES:
             result[name] = _read_field(node, name)
@@ -126,8 +134,9 @@ def _apply_child_list(
         if child is None:
             # Need to construct a new node
             model_cls: type | None = None
-            if model_registry is not None:
-                model_cls = model_registry.get(field_name)
+            type_hint = child_data.get("$type")
+            if type_hint is not None and model_registry is not None:
+                model_cls = model_registry.get(type_hint)
             if model_cls is None:
                 factory = getattr(field_desc, "factory", None)
                 if factory is not None:
