@@ -580,7 +580,7 @@ def test_submodel_write_subfield():
     assert node.position.z == 0.0
 
 
-def test_submodel_cannot_replace_whole():
+def test_submodel_replace_whole():
     class Vec3(Model):
         x = field.Float(default=0.0)
 
@@ -589,11 +589,30 @@ def test_submodel_cannot_replace_whole():
         position = field.SubModel(lambda: Vec3)
 
     node = SceneNode(uuid="n1")
-    try:
-        node.position = Vec3(x=99.0)
-        assert False, "should raise"
-    except AttributeError:
-        pass
+    node.position.x = 5.0
+    node.position = Vec3(x=99.0)
+    assert node.position.x == 99.0
+
+
+def test_submodel_replace_from_namedtuple():
+    from collections import namedtuple
+    Vec3Data = namedtuple("Vec3Data", ["x", "y", "z"])
+
+    class Vec3(Model):
+        x = field.Float(default=0.0)
+        y = field.Float(default=0.0)
+        z = field.Float(default=0.0)
+
+    class SceneNode(Model):
+        uuid = field.identifier()
+        position = field.SubModel(lambda: Vec3)
+
+    node = SceneNode(uuid="n2")
+    node.position.x = 1.0
+    node.position = Vec3Data(7.0, 8.0, 9.0)
+    assert node.position.x == 7.0
+    assert node.position.y == 8.0
+    assert node.position.z == 9.0
 
 
 def test_submodel_emits_scoped_patch():

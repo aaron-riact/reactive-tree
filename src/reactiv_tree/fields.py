@@ -71,8 +71,10 @@ class Field:
             msg = f"Field {self.name!r} is auto-populated and cannot be set directly"
             raise AttributeError(msg)
         if self.kind == "submodel":
-            msg = f"Field {self.name!r} is an embedded submodel and cannot be replaced"
-            raise AttributeError(msg)
+            current = self.__get__(obj)
+            if current is not None:
+                _copy_fields(current, value)
+            return
         if self.kind == "enum" and self.choices is not None and value not in self.choices:
             msg = f"Value {value!r} not in choices {self.choices}"
             raise ValueError(msg)
@@ -238,4 +240,29 @@ def _set_parent_field(child_uuid: str, parent_uuid: str | None) -> None:
             sig = child._signals.get(name)
             if sig is not None:
                 sig.set(parent_uuid)
+
+
+def _copy_fields(target: Any, source: Any) -> None:
+    """Copy field values from *source* into *target* (a reactive Model).
+
+    The source may be another Model, a NamedTuple, or any object whose
+    attributes match the target's field names.  Sub-model fields are
+    recursed into instead of replaced.  Identifier, computed, parent,
+    and children fields are skipped.
+    """
+    for name, fd in type(target)._fields.items():
+        if fd.kind in ("identifier", "computed", "parent", "children"):
+            continue
+        val = getattr(source, name, None)
+        if val is None:
+            continue
+        if fd.kind == "submodel":
+            sub = getattr(target, name, None)
+            if sub is not None:
+                _copy_fields(sub, val)
+            continue
+        try:
+            setattr(target, name, val)
+        except AttributeError:
+            pass
             return
