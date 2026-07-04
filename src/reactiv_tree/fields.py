@@ -54,7 +54,10 @@ class Field:
             return self
         sig = obj._signals.get(self.name)
         if sig is not None:
-            return sig.get()
+            val = sig.get()
+            if self.kind == "children":
+                return [obj.resolve(uid) for uid in val if obj.resolve(uid) is not None]
+            return val
         # Lazy scalar: check instance __dict__ (set via object.__setattr__)
         if self.name in obj.__dict__:
             return obj.__dict__[self.name]
@@ -91,6 +94,8 @@ class Field:
             else:
                 object.__setattr__(obj, self.name, value)
                 return
+        if self.kind == "children":
+            value = _to_uuid_list(value)
         old = sig.get()
         if old is value:
             return
@@ -146,10 +151,16 @@ def identifier() -> Field:
 
 
 def Children(factory: Callable[[], type]) -> Field:
-    """List of child UUIDs, resolved lazily through IdentityMap.
+    """List of child model objects, resolved automatically.
+
+    ``.children`` returns model instances (resolved through IdentityMap),
+    matching the MobX State Tree convention.  Internally, UUID strings
+    are stored in the signal value — the resolution is transparent.
 
     ``factory`` is a zero-arg callable returning the child model class
     (uses a lambda to break circular imports: ``lambda: SceneNode``).
+
+    Assignment accepts a mix of model objects and UUID strings.
 
     If the child model declares a ``Parent()`` field, it is automatically
     populated when the child is added and cleared on removal.
@@ -240,6 +251,25 @@ def _set_parent_field(child_uuid: str, parent_uuid: str | None) -> None:
             sig = child._signals.get(name)
             if sig is not None:
                 sig.set(parent_uuid)
+
+
+def _to_uuid_list(items: list[Any]) -> list[str]:
+    """Convert a list of mixed model objects / UUID strings to pure UUIDs.
+
+    Model objects are unwrapped via ``_my_uuid()`` (reactive models)
+    or ``.uuid`` (NamedTuples); raw strings pass through unchanged.
+    """
+    result: list[str] = []
+    for item in items:
+        if isinstance(item, str):
+            result.append(item)
+        else:
+            uid = getattr(item, "_my_uuid", lambda: None)()
+            if uid is None and hasattr(item, "uuid"):
+                uid = item.uuid
+            if uid:
+                result.append(str(uid))
+    return result
 
 
 def _copy_fields(target: Any, source: Any) -> None:

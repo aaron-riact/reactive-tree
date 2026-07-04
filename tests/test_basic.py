@@ -101,12 +101,50 @@ def test_children_basic():
     child_a = SceneNode(uuid="a", name="A")
     child_b = SceneNode(uuid="b", name="B")
 
-    # Currently children is just a list of UUIDs — manually wire it
     parent.children = ["a", "b"]
 
-    assert parent.children == ["a", "b"]
+    children = parent.children
+    assert len(children) == 2
+    assert children[0] is child_a
+    assert children[1] is child_b
     assert parent.resolve("a") is child_a
     assert parent.resolve("b") is child_b
+
+
+def test_children_assignment_with_model_objects():
+    class SceneNode(Model):
+        uuid = field.identifier()
+        name = field.String()
+        children = field.Children(lambda: SceneNode)
+
+    parent = SceneNode(uuid="parent", name="parent")
+    child_a = SceneNode(uuid="a", name="A")
+    child_b = SceneNode(uuid="b", name="B")
+
+    # Assign model objects directly (like MST)
+    parent.children = [child_a, child_b]
+    children = parent.children
+    assert len(children) == 2
+    assert children[0] is child_a
+    assert children[1] is child_b
+
+
+def test_children_mixed_assignment():
+    class SceneNode(Model):
+        uuid = field.identifier()
+        name = field.String()
+        children = field.Children(lambda: SceneNode)
+
+    parent = SceneNode(uuid="parent", name="parent")
+    child_a = SceneNode(uuid="a", name="A")
+    child_b = SceneNode(uuid="b", name="B")
+
+    # Mixed list: UUID string + model object (backward compat)
+    parent.children = ["a", child_b]
+    children = parent.children
+    assert len(children) == 2
+    assert children[0] is child_a
+    assert children[1] is child_b
 
 
 def test_computed_field():
@@ -225,10 +263,11 @@ def test_delete_removes_from_parent_no_parent_field():
     child = SceneNode(uuid="c1", name="child")
     root.children = ["c1"]
 
-    # Without a Parent field, child can't find its parent
+    # Without a Parent field, child can't find its parent to
+    # remove itself.  The UUID remains in the signal but
+    # resolving returns None, so children appears empty.
     child.delete()
-    # Children list should still contain the child UUID
-    assert root.children == ["c1"]
+    assert len(root.children) == 0
     # But child is gone from identity map
     assert child.resolve("c1") is None
 
@@ -334,7 +373,8 @@ def test_apply_snapshot_creates_missing_nodes():
     assert child is not None
     assert child.name == "auto-created"
     assert child.parent == "root"
-    assert root.children == ["new-child"]
+    assert len(root.children) == 1
+    assert root.children[0] is child
 
 
 def test_snapshot_includes_type_for_subclass():
