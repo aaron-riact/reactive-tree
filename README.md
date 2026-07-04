@@ -107,8 +107,10 @@ The identity map provides O(1) node resolution by UUID, independent of tree stru
 
 ```bash
 uv sync
-uv run pytest
-uv run pyright src/
+make check    # type-check + test
+# or step by step:
+make typecheck
+make test
 ```
 
 ## License

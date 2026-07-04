@@ -2,6 +2,7 @@
 
 from reactiv_tree import Model
 from reactiv_tree import fields as field
+from reactiv_tree.snapshot import apply_snapshot
 
 
 def test_scalar_field():
@@ -277,6 +278,63 @@ def test_delete_of_unregistered_node_is_safe():
     n = Node(uuid="n1")
     n.delete()  # first delete
     n.delete()  # second delete — should not raise
+
+
+def test_apply_snapshot_round_trip():
+    class SceneNode(Model):
+        uuid = field.identifier()
+        name = field.String()
+        value = field.Int(default=0)
+        parent = field.Parent()
+        children = field.Children(lambda: SceneNode)
+
+    root = SceneNode(uuid="root", name="root", value=1)
+    child = SceneNode(uuid="c1", name="child", value=2)
+    grandchild = SceneNode(uuid="gc1", name="gc", value=3)
+    root.children = ["c1"]
+    child.children = ["gc1"]
+
+    # Snapshot, modify a value, apply, verify
+    snap = root.snapshot()
+    snap["value"] = 99
+    snap["children"][0]["value"] = 88
+    snap["children"][0]["children"][0]["value"] = 77
+
+    apply_snapshot(root, snap)
+
+    assert root.value == 99
+    c1 = root.resolve("c1")
+    gc1 = root.resolve("gc1")
+    assert c1 is not None and gc1 is not None
+    assert c1.value == 88
+    assert gc1.value == 77
+    # Structural sharing — same nodes, not new copies
+    assert c1 is child
+    assert gc1 is grandchild
+
+
+def test_apply_snapshot_creates_missing_nodes():
+    class SceneNode(Model):
+        uuid = field.identifier()
+        name = field.String()
+        parent = field.Parent()
+        children = field.Children(lambda: SceneNode)
+
+    root = SceneNode(uuid="root", name="root")
+
+    # Snapshot includes a child that doesn't exist yet
+    snap = root.snapshot()
+    snap["children"] = [
+        {"uuid": "new-child", "name": "auto-created", "children": []},
+    ]
+
+    apply_snapshot(root, snap)
+
+    child = root.resolve("new-child")
+    assert child is not None
+    assert child.name == "auto-created"
+    assert child.parent == "root"
+    assert root.children == ["new-child"]
 
 
 def test_identity_map_snapshot():

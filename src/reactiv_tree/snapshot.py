@@ -5,13 +5,19 @@ dict.  Nodes that appear multiple times in the tree (via identity) are
 replaced with a ``{"$ref": "<uuid>"}`` stub on second encounter, giving
 structural sharing for free.
 
-``apply_snapshot(node, data)`` restores field values from a snapshot dict.
+``apply_snapshot(node, data, *, model_registry=None)`` restores field
+values from a snapshot dict.  Children are recursively walked and, if
+not found in the identity map, constructed using the ``Children`` field's
+``factory`` (or the provided ``model_registry``).
 """
 
 from __future__ import annotations
 
 import typing
-from typing import Any
+from typing import Any, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from reactiv_tree.model import Model
 
 
 _FIELD_TYPES = frozenset({
@@ -60,23 +66,90 @@ def get_snapshot(
     return result
 
 
-def apply_snapshot(node: Any, data: dict[str, Any]) -> None:
+def apply_snapshot(
+    node: Any,
+    data: dict[str, Any],
+    *,
+    model_registry: dict[str, type] | None = None,
+) -> None:
     """Restore field values from a snapshot dict.
 
-    Does NOT walk children — children are restored separately by the
-    caller (or recreated from the IdentityMap).
+    Children are recursively walked.  If a child is not found in the
+    identity map, it is constructed using the ``Children`` field's
+    ``factory``, or the ``model_registry`` if provided (maps field name
+    to model class).
     """
+    # First pass: set scalar fields and resolve/create child nodes.
+    # Defer children-list assignment until all child subtrees exist.
+    pending_children: dict[str, list[str]] = {}
+
     for name, value in data.items():
         field_desc = type(node)._fields.get(name)
         if field_desc is None:
             continue
+        if field_desc.is_identifier or field_desc.kind in ("computed", "parent"):
+            continue
         if field_desc.kind == "children":
-            continue  # children handled separately
-        if field_desc.kind == "computed":
+            child_uuids = _apply_child_list(node, name, field_desc, value, model_registry)
+            pending_children[name] = child_uuids
+        else:
+            setattr(node, name, value)
+
+    # Second pass: assign children lists so all subtrees are in the
+    # identity map before parent references are wired.
+    for name, uuids in pending_children.items():
+        setattr(node, name, uuids)
+
+
+def _apply_child_list(
+    parent: Any,
+    field_name: str,
+    field_desc: Any,
+    child_data_list: list[dict[str, Any]],
+    model_registry: dict[str, type] | None,
+) -> list[str]:
+    """Walk a list of child dicts, create/resolve each, return UUID list."""
+    child_uuids: list[str] = []
+
+    for child_data in child_data_list:
+        # Handle structural sharing stub
+        if "$ref" in child_data:
+            uid = child_data["$ref"]
+            child_uuids.append(uid)
             continue
-        if field_desc.kind == "parent":
+
+        uid: str = child_data.get("uuid", "")
+        if not uid:
             continue
-        setattr(node, name, value)
+
+        child = parent.resolve(uid)
+        if child is None:
+            # Need to construct a new node
+            model_cls: type | None = None
+            if model_registry is not None:
+                model_cls = model_registry.get(field_name)
+            if model_cls is None:
+                factory = getattr(field_desc, "factory", None)
+                if factory is not None:
+                    model_cls = factory()
+            if model_cls is None:
+                continue  # skip unresolvable children
+
+            # Pass scalar fields to constructor, skip special fields
+            _model_fields = getattr(model_cls, "_fields", {})
+            scalar_kwargs = {
+                k: v for k, v in child_data.items()
+                if k != "uuid" and k in _model_fields
+                and _model_fields[k].kind not in ("children", "computed", "parent")
+            }
+            child = model_cls(uuid=uid, **scalar_kwargs)
+
+        child_uuids.append(uid)
+        # Recurse into child's children (scalar fields already set via
+        # constructor, but apply_snapshot handles the rest)
+        apply_snapshot(child, child_data, model_registry=model_registry)
+
+    return child_uuids
 
 
 def _read_field(model: Any, name: str) -> Any:
