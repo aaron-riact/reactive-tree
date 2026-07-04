@@ -63,6 +63,9 @@ class Field:
         if self.kind == "computed":
             msg = f"Field {self.name!r} is computed and cannot be set directly"
             raise AttributeError(msg)
+        if self.kind == "parent":
+            msg = f"Field {self.name!r} is auto-populated and cannot be set directly"
+            raise AttributeError(msg)
         if self.kind == "enum" and self.choices is not None and value not in self.choices:
             msg = f"Value {value!r} not in choices {self.choices}"
             raise ValueError(msg)
@@ -80,6 +83,9 @@ class Field:
         patches = emit_set_field(obj, self.name, old, value)
         if patches:
             obj._emit_patches(patches)
+        # Sync parent back-references when children list changes
+        if self.kind == "children":
+            _sync_parent_refs(obj, old, value)
 
 
 # ── Scalar fields ────────────────────────────────────────────────────────────
@@ -127,8 +133,20 @@ def Children(factory: Callable[[], type]) -> Field:
 
     ``factory`` is a zero-arg callable returning the child model class
     (uses a lambda to break circular imports: ``lambda: SceneNode``).
+
+    If the child model declares a ``Parent()`` field, it is automatically
+    populated when the child is added and cleared on removal.
     """
     return Field([], kind="children", factory=factory)
+
+
+def Parent() -> Field:
+    """Auto-populated back-reference to the parent UUID.
+
+    Set automatically when a node is added to a parent's ``Children``
+    list.  Read-only after init::
+    """
+    return Field(None, kind="parent")
 
 
 def computed(fn: Callable[[Any], Any]) -> Field:
@@ -138,3 +156,45 @@ def computed(fn: Callable[[Any], Any]) -> Field:
     Dependencies (fields read inside *fn*) are auto-tracked.
     """
     return Field(None, kind="computed", compute_fn=fn)
+
+
+# ── Internal helpers ──────────────────────────────────────────────────────
+
+
+def _sync_parent_refs(
+    parent: Any,
+    old_children: list[str],
+    new_children: list[str],
+) -> None:
+    """Update Parent() fields when a Children list changes."""
+    old_set = set(old_children)
+    new_set = set(new_children)
+
+    added = new_set - old_set
+    removed = old_set - new_set
+
+    parent_uid: str | None = getattr(parent, "uuid", None)
+
+    for cid in added:
+        if not cid:
+            continue
+        _set_parent_field(cid, parent_uid)
+    for cid in removed:
+        if not cid:
+            continue
+        _set_parent_field(cid, None)
+
+
+def _set_parent_field(child_uuid: str, parent_uuid: str | None) -> None:
+    """Directly set a child's Parent() field signal (no patch emission)."""
+    from reactiv_tree.identity import IdentityMap as _IM
+    identity = _IM.get_instance()
+    child = identity.resolve(child_uuid)
+    if child is None:
+        return
+    for name, f in type(child)._fields.items():
+        if f.kind == "parent":
+            sig = child._signals.get(name)
+            if sig is not None:
+                sig.set(parent_uuid)
+            return

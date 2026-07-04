@@ -136,6 +136,53 @@ def test_computed_field_immutable():
         pass
 
 
+def test_parent_field_auto_populated():
+    class SceneNode(Model):
+        uuid = field.identifier()
+        name = field.String()
+        parent = field.Parent()
+        children = field.Children(lambda: SceneNode)
+
+    parent = SceneNode(uuid="p1", name="parent")
+    child = SceneNode(uuid="c1", name="child")
+
+    assert child.parent is None
+
+    parent.children = ["c1"]
+    assert child.parent == "p1"
+
+    parent.children = []
+    assert child.parent is None
+
+
+def test_parent_field_immutable():
+    class Node(Model):
+        uuid = field.identifier()
+        parent = field.Parent()
+
+    n = Node(uuid="n1")
+    try:
+        n.parent = "should-fail"
+        assert False, "should raise"
+    except AttributeError:
+        pass
+
+
+def test_parent_field_in_snapshot():
+    class SceneNode(Model):
+        uuid = field.identifier()
+        name = field.String()
+        parent = field.Parent()
+        children = field.Children(lambda: SceneNode)
+
+    parent = SceneNode(uuid="p1", name="parent")
+    child = SceneNode(uuid="c1", name="child")
+    parent.children = ["c1"]
+
+    snap = child.snapshot()
+    assert snap["parent"] == "p1"
+
+
 def test_identity_map_snapshot():
     class Node(Model):
         uuid = field.identifier()

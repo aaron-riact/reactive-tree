@@ -93,10 +93,13 @@ class Model:
             parent._emit_patches(patches)
 
     def _resolve_parent(self) -> Model | None:
-        parent_sig = self._signals.get("_parent_id")
-        if parent_sig is None:
-            return None
-        pid: str | None = parent_sig.get()
+        pid: str | None = None
+        for name, f in type(self)._fields.items():
+            if f.kind == "parent":
+                sig = self._signals.get(name)
+                if sig is not None:
+                    pid = sig.get()
+                break
         if pid is None or self._identity is None:
             return None
         return self._identity.resolve(pid)

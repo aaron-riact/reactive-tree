@@ -16,7 +16,7 @@ from typing import Any
 
 _FIELD_TYPES = frozenset({
     "string", "int", "float", "bool",
-    "tuple", "enum", "identifier",
+    "tuple", "enum", "identifier", "parent",
 })
 
 
@@ -73,6 +73,8 @@ def apply_snapshot(node: Any, data: dict[str, Any]) -> None:
         if field_desc.kind == "children":
             continue  # children handled separately
         if field_desc.kind == "computed":
+            continue
+        if field_desc.kind == "parent":
             continue
         setattr(node, name, value)
 
