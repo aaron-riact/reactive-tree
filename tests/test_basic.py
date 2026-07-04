@@ -183,6 +183,102 @@ def test_parent_field_in_snapshot():
     assert snap["parent"] == "p1"
 
 
+def test_delete_leaf_node():
+    class Node(Model):
+        uuid = field.identifier()
+        name = field.String()
+
+    n = Node(uuid="n1", name="leaf")
+    uid = n._my_uuid()
+    n.delete()
+
+    # Node should be gone from identity map
+    assert n.resolve("n1") is None
+
+
+def test_delete_removes_from_parent():
+    class SceneNode(Model):
+        uuid = field.identifier()
+        name = field.String()
+        parent = field.Parent()
+        children = field.Children(lambda: SceneNode)
+
+    parent = SceneNode(uuid="p1", name="parent")
+    child = SceneNode(uuid="c1", name="child")
+    parent.children = ["c1"]
+
+    child.delete()
+    assert parent.children == []
+    assert child.resolve("c1") is None
+
+
+def test_delete_removes_from_parent_no_parent_field():
+    """When child has no Parent field, delete still works but can't
+    find the parent to remove itself from."""
+    class SceneNode(Model):
+        uuid = field.identifier()
+        name = field.String()
+        children = field.Children(lambda: SceneNode)
+
+    root = SceneNode(uuid="p1", name="parent")
+    child = SceneNode(uuid="c1", name="child")
+    root.children = ["c1"]
+
+    # Without a Parent field, child can't find its parent
+    child.delete()
+    # Children list should still contain the child UUID
+    assert root.children == ["c1"]
+    # But child is gone from identity map
+    assert child.resolve("c1") is None
+
+
+def test_delete_cascades_to_children():
+    class SceneNode(Model):
+        uuid = field.identifier()
+        name = field.String()
+        parent = field.Parent()
+        children = field.Children(lambda: SceneNode)
+
+    root = SceneNode(uuid="root", name="root")
+    child = SceneNode(uuid="c1", name="child")
+    grandchild = SceneNode(uuid="gc1", name="grandchild")
+    root.children = ["c1"]
+    child.children = ["gc1"]
+
+    root.delete()
+
+    # All nodes should be gone from identity map
+    assert root.resolve("root") is None
+    assert root.resolve("c1") is None
+    assert root.resolve("gc1") is None
+
+
+def test_delete_emits_patch():
+    patches = []
+
+    class Node(Model):
+        uuid = field.identifier()
+        value = field.Int(default=0)
+
+    n = Node(uuid="n1")
+    n.on_patch(lambda p: patches.extend(p))
+
+    n.delete()
+
+    assert len(patches) == 1
+    assert patches[0].op == "delete"
+    assert patches[0].uuid == "n1"
+
+
+def test_delete_of_unregistered_node_is_safe():
+    class Node(Model):
+        uuid = field.identifier()
+
+    n = Node(uuid="n1")
+    n.delete()  # first delete
+    n.delete()  # second delete — should not raise
+
+
 def test_identity_map_snapshot():
     class Node(Model):
         uuid = field.identifier()

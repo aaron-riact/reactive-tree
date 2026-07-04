@@ -113,11 +113,45 @@ class Model:
         return get_snapshot(self)
 
     def delete(self) -> None:
-        """Remove this node from its parent and the identity map."""
+        """Remove this node and its subtree from the tree.
+
+        1. Removes this node from its parent's children list.
+        2. Recursively deletes all descendant nodes.
+        3. Emits a ``delete`` patch.
+        4. Unregisters from the identity map.
+        """
+        from reactiv_tree.patch import emit_delete
+
+        # 1. Remove from parent
+        parent = self._resolve_parent()
+        if parent is not None:
+            _remove_child_by_uuid(parent, self._my_uuid())
+
+        # 2. Cascade delete to children
+        for name, f in type(self)._fields.items():
+            if f.kind == "children":
+                child_uuids: list[str] = self._signals[name].get()
+                for cid in list(child_uuids):
+                    child = self.resolve(cid)
+                    if child is not None:
+                        child.delete()
+
+        # 3. Emit delete patch
+        patches = emit_delete(self)
+        if patches:
+            self._emit_patches(patches)
+
+        # 4. Unregister from identity map
         if self._identity is not None:
             uid = self._signals.get("uuid")
             if uid is not None:
                 self._identity.unregister(uid.get())
+
+    def _my_uuid(self) -> str | None:
+        sig = self._signals.get("uuid")
+        if sig is None:
+            return None
+        return sig.get()
 
     def resolve(self, uuid: str) -> Any | None:
         """Look up a node by UUID anywhere in this tree (O(1))."""
@@ -142,6 +176,23 @@ class Model:
     @property
     def can_redo(self) -> bool:
         return self._undo_manager.can_redo
+
+
+def _remove_child_by_uuid(parent: Any, child_uuid: str | None) -> None:
+    """Remove *child_uuid* from *parent*'s children list, if present."""
+    if child_uuid is None:
+        return
+    for name, f in type(parent)._fields.items():
+        if f.kind == "children":
+            sig = parent._signals.get(name)
+            if sig is None:
+                return
+            current: list[str] = sig.get()
+            if child_uuid not in current:
+                return
+            updated = [c for c in current if c != child_uuid]
+            setattr(parent, name, updated)
+            return
 
 
 def _check_identifier(value: Any, name: str) -> None:
