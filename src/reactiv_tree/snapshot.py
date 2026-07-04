@@ -171,7 +171,13 @@ def _apply_child_list(
 
 def _read_field(model: Any, name: str) -> Any:
     sig = getattr(model, "_signals", {}).get(name)
-    if sig is None:
-        return None
-    from reaktiv import untracked
-    return untracked(lambda: sig.get())
+    if sig is not None:
+        from reaktiv import untracked
+        return untracked(lambda: sig.get())
+    # Lazy scalar: check instance __dict__, then field default
+    if name in model.__dict__:
+        return model.__dict__[name]
+    field_desc = type(model)._fields.get(name)
+    if field_desc is not None:
+        return field_desc.default
+    return None

@@ -53,9 +53,12 @@ class Field:
         if obj is None:
             return self
         sig = obj._signals.get(self.name)
-        if sig is None:
-            return self.default
-        return sig.get()
+        if sig is not None:
+            return sig.get()
+        # Lazy scalar: check instance __dict__ (set via object.__setattr__)
+        if self.name in obj.__dict__:
+            return obj.__dict__[self.name]
+        return self.default
 
     def __set__(self, obj: Any, value: Any) -> None:
         if self.is_identifier:
@@ -73,11 +76,19 @@ class Field:
         if self.kind == "enum" and self.choices is not None and value not in self.choices:
             msg = f"Value {value!r} not in choices {self.choices}"
             raise ValueError(msg)
-        # During __init__, signals aren't set up yet — skip
         sig = obj._signals.get(self.name)
         if sig is None:
-            object.__setattr__(obj, self.name, value)
-            return
+            if self.kind in ("string", "int", "float", "bool", "tuple", "enum"):
+                # Lazy init: create signal from stored value
+                from reaktiv import Signal
+                old = obj.__dict__.get(self.name, self.default)
+                sig = Signal(old, equal=self.equal)
+                obj._signals[self.name] = sig
+                if self.name in obj.__dict__:
+                    del obj.__dict__[self.name]
+            else:
+                object.__setattr__(obj, self.name, value)
+                return
         old = sig.get()
         if old is value:
             return

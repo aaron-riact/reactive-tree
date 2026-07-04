@@ -53,6 +53,10 @@ class Model:
         self._identity: IdentityMap | None = None
         self._undo_manager: UndoManager = UndoManager(self)
 
+        has_computed = any(
+            fd.kind == "computed" for fd in self._fields.values()
+        )
+
         for name, field_descriptor in self._fields.items():
             if field_descriptor.kind == "computed":
                 fn = field_descriptor.compute_fn
@@ -69,6 +73,13 @@ class Model:
                 sub._submodel_parent = self
                 sub._submodel_field = name
                 self._signals[name] = Signal(sub)
+            elif not has_computed and field_descriptor.kind in (
+                "string", "int", "float", "bool", "tuple", "enum",
+            ):
+                # Lazy scalar: store value directly in __dict__,
+                # bypassing the Field descriptor (which would create a Signal).
+                value = kwargs.pop(name, field_descriptor.default)
+                self.__dict__[name] = value
             else:
                 value = kwargs.pop(name, field_descriptor.default)
                 if field_descriptor.is_identifier:
