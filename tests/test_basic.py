@@ -72,6 +72,7 @@ def test_identity_map_resolve():
     child = Node(uuid="child-1", name="child-1")
 
     resolved = root.resolve("child-1")
+    assert resolved is not None
     assert resolved is child
     assert resolved.name == "child-1"
 
