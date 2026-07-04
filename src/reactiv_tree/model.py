@@ -43,10 +43,12 @@ class Model:
     def __init__(self, **kwargs: Any) -> None:
         from reaktiv import Signal
         from reaktiv import computed as reaktiv_computed
+        from reactiv_tree.action import UndoManager
 
         self._signals: dict[str, Signal] = {}
         self._patch_handlers: list[Callable[[list[Patch]], None]] = []
         self._identity: IdentityMap | None = None
+        self._undo_manager: UndoManager = UndoManager(self)
 
         for name, field_descriptor in self._fields.items():
             if field_descriptor.kind == "computed":
@@ -119,6 +121,24 @@ class Model:
         if self._identity is not None:
             return self._identity.resolve(uuid)
         return None
+
+    # ── Undo / redo (delegates to UndoManager) ─────────────────────
+
+    def undo(self) -> list[Patch]:
+        """Undo the last action."""
+        return self._undo_manager.undo()
+
+    def redo(self) -> list[Patch]:
+        """Redo the last undone action."""
+        return self._undo_manager.redo()
+
+    @property
+    def can_undo(self) -> bool:
+        return self._undo_manager.can_undo
+
+    @property
+    def can_redo(self) -> bool:
+        return self._undo_manager.can_redo
 
 
 def _check_identifier(value: Any, name: str) -> None:
