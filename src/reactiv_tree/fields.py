@@ -1,0 +1,137 @@
+"""Field descriptors for ``Model`` subclasses.
+
+All field types::
+
+    field.String(default="")
+    field.Int(default=0)
+    field.Float(default=0.0)
+    field.Bool(default=True)
+    field.Tuple(default=())
+    field.Enum(choices=["a", "b"])
+    field.identifier()               # primary key — immutable after init
+    field.Children(factory)          # list of child UUIDs
+    field.computed(fn)               # derived value — reaktiv Computed
+"""
+
+from __future__ import annotations
+
+import typing
+from typing import Any, Callable
+
+
+if typing.TYPE_CHECKING:
+    pass
+
+
+class Field:
+    """Descriptor for a single model field backed by a reaktiv Signal."""
+
+    def __init__(
+        self,
+        default: Any = None,
+        *,
+        kind: str = "scalar",
+        is_identifier: bool = False,
+        equal: Callable[[Any, Any], bool] | None = None,
+        factory: Callable[[], type] | None = None,
+        compute_fn: Callable[[Any], Any] | None = None,
+        choices: list[str] | None = None,
+    ) -> None:
+        self.default = default
+        self.kind = kind
+        self.is_identifier = is_identifier
+        self.equal = equal
+        self.factory = factory
+        self.compute_fn = compute_fn
+        self.choices = choices
+
+    def __set_name__(self, owner: type, name: str) -> None:
+        self.name = name
+
+    def __get__(self, obj: Any, objtype: type | None = None) -> Any:
+        if obj is None:
+            return self
+        sig = obj._signals.get(self.name)
+        if sig is None:
+            return self.default
+        return sig.get()
+
+    def __set__(self, obj: Any, value: Any) -> None:
+        if self.is_identifier:
+            msg = f"Field {self.name!r} is an identifier and cannot be changed"
+            raise AttributeError(msg)
+        if self.kind == "enum" and self.choices is not None and value not in self.choices:
+            msg = f"Value {value!r} not in choices {self.choices}"
+            raise ValueError(msg)
+        # During __init__, signals aren't set up yet — skip
+        sig = obj._signals.get(self.name)
+        if sig is None:
+            object.__setattr__(obj, self.name, value)
+            return
+        old = sig.get()
+        if old is value:
+            return
+        sig.set(value)
+        # Emit patch
+        from reactiv_tree.patch import emit_set_field
+        patches = emit_set_field(obj, self.name, old, value)
+        if patches:
+            obj._emit_patches(patches)
+
+
+# ── Scalar fields ────────────────────────────────────────────────────────────
+
+
+def String(default: str = "") -> Field:
+    return Field(default, kind="string")
+
+
+def Int(default: int = 0) -> Field:
+    return Field(default, kind="int")
+
+
+def Float(default: float = 0.0) -> Field:
+    return Field(default, kind="float")
+
+
+def Bool(default: bool = True) -> Field:
+    return Field(default, kind="bool")
+
+
+def Tuple(default: tuple = ()) -> Field:
+    return Field(default, kind="tuple")
+
+
+def Enum(choices: list[str], default: str | None = None) -> Field:
+    if default is None:
+        default = choices[0]
+    if default not in choices:
+        msg = f"Default {default!r} not in choices {choices}"
+        raise ValueError(msg)
+    return Field(default, kind="enum", choices=choices)
+
+
+# ── Special fields ───────────────────────────────────────────────────────────
+
+
+def identifier() -> Field:
+    """Primary key — must be a non-empty string, immutable after init."""
+    return Field("", kind="identifier", is_identifier=True)
+
+
+def Children(factory: Callable[[], type]) -> Field:
+    """List of child UUIDs, resolved lazily through IdentityMap.
+
+    ``factory`` is a zero-arg callable returning the child model class
+    (uses a lambda to break circular imports: ``lambda: SceneNode``).
+    """
+    return Field([], kind="children", factory=factory)
+
+
+def computed(fn: Callable[[Any], Any]) -> Field:
+    """Derived value backed by a reaktiv ``Computed``.
+
+    The function receives the model instance as its argument.
+    Dependencies (fields read inside *fn*) are auto-tracked.
+    """
+    return Field(None, kind="computed", compute_fn=fn)

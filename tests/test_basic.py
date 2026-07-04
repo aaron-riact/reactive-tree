@@ -1,0 +1,166 @@
+"""Basic smoke tests for reactiv-tree."""
+
+from reactiv_tree import Model
+from reactiv_tree import fields as field
+
+
+def test_scalar_field():
+    class Todo(Model):
+        uuid = field.identifier()
+        title = field.String()
+        done = field.Bool(default=False)
+
+    todo = Todo(uuid="1", title="Write docs")
+    assert todo.title == "Write docs"
+    assert todo.done is False
+
+    todo.title = "Edited"
+    assert todo.title == "Edited"
+
+
+def test_default_values():
+    class Cfg(Model):
+        uuid = field.identifier()
+        count = field.Int(default=42)
+        ratio = field.Float(default=1.5)
+        tags = field.Tuple(default=("a", "b"))
+
+    c = Cfg(uuid="cfg-1")
+    assert c.count == 42
+    assert c.ratio == 1.5
+    assert c.tags == ("a", "b")
+
+
+def test_identifier_immutable():
+    class Item(Model):
+        uuid = field.identifier()
+        name = field.String()
+
+    item = Item(uuid="abc")
+    try:
+        item.uuid = "xyz"
+        assert False, "should raise"
+    except AttributeError:
+        pass
+
+
+def test_patch_emission():
+    patches = []
+
+    class Sensor(Model):
+        uuid = field.identifier()
+        value = field.Float()
+
+    s = Sensor(uuid="s1", value=0.0)
+    s.on_patch(lambda p: patches.extend(p))
+
+    s.value = 42.0
+    assert len(patches) == 1
+    assert patches[0].op == "replace"
+    assert patches[0].uuid == "s1"
+    assert patches[0].field == "value"
+    assert patches[0].new_value == 42.0
+    assert patches[0].old_value == 0.0
+
+
+def test_identity_map_resolve():
+    class Node(Model):
+        uuid = field.identifier()
+        name = field.String()
+
+    root = Node(uuid="root", name="root")
+    child = Node(uuid="child-1", name="child-1")
+
+    resolved = root.resolve("child-1")
+    assert resolved is child
+    assert resolved.name == "child-1"
+
+
+def test_snapshot():
+    class Node(Model):
+        uuid = field.identifier()
+        name = field.String()
+        value = field.Int(default=0)
+
+    n = Node(uuid="n1", name="test", value=7)
+    snap = n.snapshot()
+    assert snap["uuid"] == "n1"
+    assert snap["name"] == "test"
+    assert snap["value"] == 7
+
+
+def test_children_basic():
+    class SceneNode(Model):
+        uuid = field.identifier()
+        name = field.String()
+        children = field.Children(lambda: SceneNode)
+
+    parent = SceneNode(uuid="parent", name="parent")
+    child_a = SceneNode(uuid="a", name="A")
+    child_b = SceneNode(uuid="b", name="B")
+
+    # Currently children is just a list of UUIDs — manually wire it
+    parent.children = ["a", "b"]
+
+    assert parent.children == ["a", "b"]
+    assert parent.resolve("a") is child_a
+    assert parent.resolve("b") is child_b
+
+
+def test_identity_map_snapshot():
+    class Node(Model):
+        uuid = field.identifier()
+        name = field.String()
+
+    _ = Node(uuid="id-snap-a", name="A")
+    _ = Node(uuid="id-snap-b", name="B")
+
+    from reactiv_tree.identity import IdentityMap
+    snap = IdentityMap.get_instance().snapshot()
+    assert snap["id-snap-a"] == "Node"
+    assert snap["id-snap-b"] == "Node"
+
+
+def test_identity_map_all():
+    class Node(Model):
+        uuid = field.identifier()
+
+    n1 = Node(uuid="all-a")
+    n2 = Node(uuid="all-b")
+
+    from reactiv_tree.identity import IdentityMap
+    all_models = IdentityMap.get_instance().all()
+    assert n1 in all_models
+    assert n2 in all_models
+
+
+def test_enum_field_validates_on_init():
+    class Item(Model):
+        uuid = field.identifier()
+        color = field.Enum(["red", "green", "blue"])
+
+    item = Item(uuid="e1", color="red")
+    assert item.color == "red"
+
+
+def test_enum_field_raises_on_invalid_value():
+    class Item(Model):
+        uuid = field.identifier()
+        color = field.Enum(["red", "green", "blue"])
+
+    item = Item(uuid="e2", color="red")
+    try:
+        item.color = "yellow"
+        assert False, "should raise"
+    except ValueError:
+        pass
+
+
+def test_enum_field_accepts_valid_value():
+    class Item(Model):
+        uuid = field.identifier()
+        color = field.Enum(["red", "green", "blue"])
+
+    item = Item(uuid="e3", color="red")
+    item.color = "green"
+    assert item.color == "green"

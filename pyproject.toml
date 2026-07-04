@@ -1,0 +1,22 @@
+[project]
+name = "reactiv-tree"
+version = "0.1.0"
+description = "Reactive model trees with automatic JSON Patch emission and snapshots. Inspired by MobX State Tree."
+readme = "README.md"
+authors = [
+    { name = "Aaron", email = "akl@riact.eu" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "reaktiv>=0.23.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.10.8,<0.11.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pyright>=1.1.411",
+    "pytest>=9.1.1",
+]

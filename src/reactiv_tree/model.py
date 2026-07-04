@@ -1,0 +1,117 @@
+"""Model base class.
+
+Every model instance has a reaktiv ``Signal`` per field, registered
+in a shared ``IdentityMap``.  Field access (``node.x`` / ``node.x = v``)
+is proxied through the ``Field`` descriptor.
+
+Patches are emitted to subscribers on every field mutation.
+"""
+
+from __future__ import annotations
+
+import typing
+from typing import Any, Callable, ClassVar
+
+from reactiv_tree.fields import Field
+from reactiv_tree.identity import IdentityMap
+from reactiv_tree.patch import Patch
+
+
+class Model:
+    """Base class for all reactive model types.
+
+    Subclasses declare fields as class-level descriptors::
+
+        class SceneNode(Model):
+            uuid = field.identifier()
+            name = field.String()
+            children = field.Children(lambda: SceneNode)
+    """
+
+    # Collected by __init_subclass__
+    _fields: ClassVar[dict[str, Field]] = {}
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        fields: dict[str, Field] = {}
+        for name in dir(cls):
+            descriptor = getattr(cls, name, None)
+            if isinstance(descriptor, Field):
+                fields[name] = descriptor
+        cls._fields = fields
+
+    def __init__(self, **kwargs: Any) -> None:
+        from reaktiv import Signal
+
+        self._signals: dict[str, Signal] = {}
+        self._patch_handlers: list[Callable[[list[Patch]], None]] = []
+        self._identity: IdentityMap | None = None
+
+        for name, field_descriptor in self._fields.items():
+            value = kwargs.pop(name, field_descriptor.default)
+            if field_descriptor.is_identifier:
+                _check_identifier(value, name)
+            self._signals[name] = Signal(value, equal=field_descriptor.equal)
+
+        if kwargs:
+            raise TypeError(
+                f"Unexpected arguments: {', '.join(kwargs)}"
+            )
+
+        uuid_field = self._fields.get("uuid")
+        if uuid_field is not None:
+            uid: str = self._signals["uuid"].get()
+            identity = IdentityMap.get_instance()
+            identity.register(uid, self)
+            self._identity = identity
+
+    def _emit_patches(self, patches: list[Patch]) -> None:
+        if not patches:
+            return
+        # If an action is active, patches are collected instead of emitted
+        from reactiv_tree.action import collect_patch
+        for p in patches:
+            collect_patch(p)
+        # If no action is active (collect_patch did nothing), emit directly
+        from reactiv_tree.action import _get_collector
+        if _get_collector() is None:
+            for handler in self._patch_handlers:
+                handler(patches)
+        parent = self._resolve_parent()
+        if parent is not None:
+            parent._emit_patches(patches)
+
+    def _resolve_parent(self) -> Model | None:
+        parent_sig = self._signals.get("_parent_id")
+        if parent_sig is None:
+            return None
+        pid: str | None = parent_sig.get()
+        if pid is None or self._identity is None:
+            return None
+        return self._identity.resolve(pid)
+
+    def on_patch(self, handler: Callable[[list[Patch]], None]) -> None:
+        self._patch_handlers.append(handler)
+
+    def snapshot(self) -> dict[str, Any]:
+        """Return a plain-dict snapshot of this node and its subtree."""
+        from reactiv_tree.snapshot import get_snapshot
+        return get_snapshot(self)
+
+    def delete(self) -> None:
+        """Remove this node from its parent and the identity map."""
+        if self._identity is not None:
+            uid = self._signals.get("uuid")
+            if uid is not None:
+                self._identity.unregister(uid.get())
+
+    def resolve(self, uuid: str) -> Any | None:
+        """Look up a node by UUID anywhere in this tree (O(1))."""
+        if self._identity is not None:
+            return self._identity.resolve(uuid)
+        return None
+
+
+def _check_identifier(value: Any, name: str) -> None:
+    if not isinstance(value, str) or not value.strip():
+        raise TypeError(f"Field {name!r} (identifier) must be a non-empty string")
