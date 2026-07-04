@@ -116,6 +116,28 @@ def emit_delete(model: Any) -> list[Patch]:
     return [Patch(op="delete", uuid=uid, field="")]
 
 
+def emit_add_child(model: Any, field_name: str, child_uuid: str) -> list[Patch]:
+    """Build a patch for adding a child to a Children list.
+
+    ``child_uuid`` is the UUID of the child being added.
+    """
+    uid = _model_uuid(model)
+    if uid is None:
+        return []
+    return [Patch(op="add", uuid=uid, field=field_name, new_value=child_uuid)]
+
+
+def emit_remove_child(model: Any, field_name: str, child_uuid: str) -> list[Patch]:
+    """Build a patch for removing a child from a Children list.
+
+    ``child_uuid`` is the UUID of the child being removed.
+    """
+    uid = _model_uuid(model)
+    if uid is None:
+        return []
+    return [Patch(op="remove", uuid=uid, field=field_name, old_value=child_uuid)]
+
+
 def _model_uuid(model: Any) -> str | None:
     sig = getattr(model, "_signals", {}).get("uuid")
     if sig is None:

@@ -477,6 +477,55 @@ def test_enum_field_accepts_valid_value():
     assert item.color == "green"
 
 
+def test_emit_add_child():
+    class Node(Model):
+        uuid = field.identifier()
+        children = field.Children(lambda: Node)
+
+    parent = Node(uuid="p-child")
+    patches = []
+    parent.on_patch(lambda p: patches.extend(p))
+
+    from reactiv_tree import emit_add_child
+    result = emit_add_child(parent, "children", "child-uuid")
+    assert len(result) == 1
+    p = result[0]
+    assert p.op == "add"
+    assert p.uuid == "p-child"
+    assert p.field == "children"
+    assert p.new_value == "child-uuid"
+
+
+def test_emit_remove_child():
+    class Node(Model):
+        uuid = field.identifier()
+        children = field.Children(lambda: Node)
+
+    parent = Node(uuid="p-remove-child")
+    patches = []
+    parent.on_patch(lambda p: patches.extend(p))
+
+    from reactiv_tree import emit_remove_child
+    result = emit_remove_child(parent, "children", "child-uuid")
+    assert len(result) == 1
+    p = result[0]
+    assert p.op == "remove"
+    assert p.uuid == "p-remove-child"
+    assert p.field == "children"
+    assert p.old_value == "child-uuid"
+
+
+def test_emit_add_child_no_uuid_returns_empty():
+    from reactiv_tree import emit_add_child
+
+    class NoUUID(Model):
+        name = field.String()
+
+    obj = NoUUID(name="nope")
+    result = emit_add_child(obj, "children", "x")
+    assert result == []
+
+
 def test_computed_field_skipped_in_snapshot():
     class Rect(Model):
         uuid = field.identifier()

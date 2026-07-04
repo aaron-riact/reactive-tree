@@ -26,6 +26,8 @@ from reactiv_tree.patch import (
     JsonPatchSerializer,
     JsonMergePatchSerializer,
     set_default_serializer,
+    emit_add_child,
+    emit_remove_child,
 )
 from reactiv_tree.action import action, UndoManager
 from reactiv_tree.middleware import suppress_field, suppress_kind
@@ -42,4 +44,6 @@ __all__ = [
     "UndoManager",
     "suppress_field",
     "suppress_kind",
+    "emit_add_child",
+    "emit_remove_child",
 ]
