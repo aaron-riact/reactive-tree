@@ -67,6 +67,10 @@ def get_snapshot(
             result[name] = kids
         elif field_desc.kind in _FIELD_TYPES:
             result[name] = _read_field(node, name)
+        elif field_desc.kind == "submodel":
+            sub = _read_field(node, name)
+            if sub is not None:
+                result[name] = get_snapshot(sub)
         # computed fields are not serialized — they are derived
 
     if uid is not None:
@@ -100,6 +104,10 @@ def apply_snapshot(
         if field_desc.kind == "children":
             child_uuids = _apply_child_list(node, name, field_desc, value, model_registry)
             pending_children[name] = child_uuids
+        elif field_desc.kind == "submodel":
+            sub = _read_field(node, name)
+            if sub is not None and isinstance(value, dict):
+                apply_snapshot(sub, value, model_registry=model_registry)
         else:
             setattr(node, name, value)
 

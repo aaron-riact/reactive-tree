@@ -11,6 +11,7 @@ All field types::
     field.identifier()               # primary key — immutable after init
     field.Children(factory)          # list of child UUIDs
     field.computed(fn)               # derived value — reaktiv Computed
+    field.SubModel(factory)          # embedded sub-model instance
 """
 
 from __future__ import annotations
@@ -65,6 +66,9 @@ class Field:
             raise AttributeError(msg)
         if self.kind == "parent":
             msg = f"Field {self.name!r} is auto-populated and cannot be set directly"
+            raise AttributeError(msg)
+        if self.kind == "submodel":
+            msg = f"Field {self.name!r} is an embedded submodel and cannot be replaced"
             raise AttributeError(msg)
         if self.kind == "enum" and self.choices is not None and value not in self.choices:
             msg = f"Value {value!r} not in choices {self.choices}"
@@ -147,6 +151,32 @@ def Parent() -> Field:
     list.  Read-only after init::
     """
     return Field(None, kind="parent")
+
+
+def SubModel(factory: Callable[[], type]) -> Field:
+    """Embedded sub-model instance.
+
+    The submodel is a full ``Model`` that lives within its parent.
+    Changes to submodel fields emit scoped patches (prefixed with
+    the field name) through the parent's patch pipeline.
+
+    Submodels are NOT registered in the identity map (they are data
+    containers, not tree nodes).
+
+    The factory must be a zero-arg callable that returns the model
+    *class* (not an instance), following the same convention as
+    ``Children``::
+
+        class Vec3(Model):
+            x = field.Float(default=0.0)
+            y = field.Float(default=0.0)
+            z = field.Float(default=0.0)
+
+        class SceneNode(Model):
+            uuid = field.identifier()
+            position = field.SubModel(lambda: Vec3)  # returns class, not instance
+    """
+    return Field(None, kind="submodel", factory=factory)
 
 
 def computed(fn: Callable[[Any], Any]) -> Field:

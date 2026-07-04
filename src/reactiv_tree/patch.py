@@ -140,6 +140,10 @@ def emit_remove_child(model: Any, field_name: str, child_uuid: str) -> list[Patc
 
 def _model_uuid(model: Any) -> str | None:
     sig = getattr(model, "_signals", {}).get("uuid")
-    if sig is None:
-        return None
-    return sig.get()
+    if sig is not None:
+        return sig.get()
+    # Submodel: use parent's UUID
+    parent = getattr(model, '_submodel_parent', None)
+    if parent is not None:
+        return parent._my_uuid()
+    return None

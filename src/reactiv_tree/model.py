@@ -61,6 +61,14 @@ class Model:
                 self._signals[name] = reaktiv_computed(
                     lambda: _fn(self)
                 )
+            elif field_descriptor.kind == "submodel":
+                factory = field_descriptor.factory
+                assert factory is not None
+                sub_cls = factory()
+                sub = sub_cls()
+                sub._submodel_parent = self
+                sub._submodel_field = name
+                self._signals[name] = Signal(sub)
             else:
                 value = kwargs.pop(name, field_descriptor.default)
                 if field_descriptor.is_identifier:
@@ -81,6 +89,23 @@ class Model:
 
     def _emit_patches(self, patches: list[Patch]) -> None:
         if not patches:
+            return
+
+        # Submodel: scope field paths and forward to parent
+        _parent = getattr(self, '_submodel_parent', None)
+        _field = getattr(self, '_submodel_field', None)
+        if _parent is not None and _field is not None:
+            uid = _parent._my_uuid() or ""
+            scoped: list[Patch] = []
+            for p in patches:
+                scoped.append(Patch(
+                    op=p.op,
+                    uuid=uid,
+                    field=f"{_field}/{p.field}",
+                    old_value=p.old_value,
+                    new_value=p.new_value,
+                ))
+            _parent._emit_patches(scoped)
             return
 
         # Run through middleware pipeline

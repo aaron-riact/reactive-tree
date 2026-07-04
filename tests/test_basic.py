@@ -539,3 +539,165 @@ def test_computed_field_skipped_in_snapshot():
     assert snap["width"] == 3.0
     assert snap["height"] == 4.0
     assert "area" not in snap
+
+
+# ── SubModel ──────────────────────────────────────────────────────────────────
+
+
+def test_submodel_create_and_read():
+    class Vec3(Model):
+        x = field.Float(default=0.0)
+        y = field.Float(default=0.0)
+        z = field.Float(default=0.0)
+
+    class SceneNode(Model):
+        uuid = field.identifier()
+        name = field.String(default="")
+        position = field.SubModel(lambda: Vec3)
+
+    node = SceneNode(uuid="n1", name="test")
+    assert isinstance(node.position, Vec3)
+    assert node.position.x == 0.0
+    assert node.position.y == 0.0
+    assert node.position.z == 0.0
+
+
+def test_submodel_write_subfield():
+    class Vec3(Model):
+        x = field.Float(default=0.0)
+        y = field.Float(default=0.0)
+        z = field.Float(default=0.0)
+
+    class SceneNode(Model):
+        uuid = field.identifier()
+        position = field.SubModel(lambda: Vec3)
+
+    node = SceneNode(uuid="n1")
+    node.position.x = 5.0
+    node.position.y = 3.0
+    assert node.position.x == 5.0
+    assert node.position.y == 3.0
+    assert node.position.z == 0.0
+
+
+def test_submodel_cannot_replace_whole():
+    class Vec3(Model):
+        x = field.Float(default=0.0)
+
+    class SceneNode(Model):
+        uuid = field.identifier()
+        position = field.SubModel(lambda: Vec3)
+
+    node = SceneNode(uuid="n1")
+    try:
+        node.position = Vec3(x=99.0)
+        assert False, "should raise"
+    except AttributeError:
+        pass
+
+
+def test_submodel_emits_scoped_patch():
+    class Vec3(Model):
+        x = field.Float(default=0.0)
+        y = field.Float(default=0.0)
+
+    class SceneNode(Model):
+        uuid = field.identifier()
+        name = field.String(default="")
+        position = field.SubModel(lambda: Vec3)
+
+    node = SceneNode(uuid="scope-1")
+    patches: list = []
+    node.on_patch(lambda p: patches.extend(p))
+
+    node.position.x = 42.0
+
+    assert len(patches) == 1
+    p = patches[0]
+    assert p.op == "replace"
+    assert p.uuid == "scope-1"
+    assert p.field == "position/x"
+    assert p.new_value == 42.0
+    assert p.old_value == 0.0
+
+
+def test_submodel_snapshot_nested():
+    class Vec3(Model):
+        x = field.Float(default=0.0)
+        y = field.Float(default=0.0)
+        z = field.Float(default=0.0)
+
+    class SceneNode(Model):
+        uuid = field.identifier()
+        name = field.String(default="")
+        position = field.SubModel(lambda: Vec3)
+
+    node = SceneNode(uuid="snap-1", name="cube")
+    node.position.x = 1.0
+    node.position.y = 2.0
+    node.position.z = 3.0
+
+    snap = node.snapshot()
+    assert snap["uuid"] == "snap-1"
+    assert snap["name"] == "cube"
+    assert snap["position"] == {"x": 1.0, "y": 2.0, "z": 3.0}
+
+
+def test_submodel_in_snapshot_is_not_stub():
+    class Vec3(Model):
+        x = field.Float(default=0.0)
+
+    class SceneNode(Model):
+        uuid = field.identifier()
+        pos = field.SubModel(lambda: Vec3)
+
+    node = SceneNode(uuid="a")
+    snap = node.snapshot()
+    # Submodel is embedded, not a $ref stub
+    assert "$ref" not in str(snap)
+    assert snap["pos"] == {"x": 0.0}
+
+
+def test_submodel_not_in_identity_map():
+    class Vec3(Model):
+        x = field.Float(default=0.0)
+
+    class SceneNode(Model):
+        uuid = field.identifier()
+        pos = field.SubModel(lambda: Vec3)
+
+    node = SceneNode(uuid="id-test")
+    from reactiv_tree.identity import IdentityMap
+    im = IdentityMap.get_instance()
+    # node itself is registered
+    assert im.resolve("id-test") is node
+    # Vec3 has no uuid → not in identity map
+    # Even Vec3s with uuid should not be registered since
+    # SubModel skips identity registration
+    all_items = im.all()
+    for item in all_items:
+        assert not isinstance(item, Vec3), "SubModel should not be in identity map"
+
+
+def test_apply_snapshot_restores_submodel():
+    class Vec3(Model):
+        x = field.Float(default=0.0)
+        y = field.Float(default=0.0)
+
+    class SceneNode(Model):
+        uuid = field.identifier()
+        name = field.String(default="")
+        position = field.SubModel(lambda: Vec3)
+
+    node = SceneNode(uuid="restore-1", name="before")
+    node.position.x = 10.0
+
+    snap = node.snapshot()
+    snap["position"]["x"] = 99.0
+    snap["name"] = "after"
+
+    apply_snapshot(node, snap)
+
+    assert node.name == "after"
+    assert node.position.x == 99.0
+    assert node.position.y == 0.0
