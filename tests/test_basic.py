@@ -108,6 +108,34 @@ def test_children_basic():
     assert parent.resolve("b") is child_b
 
 
+def test_computed_field():
+    class Rect(Model):
+        uuid = field.identifier()
+        width = field.Float(default=1.0)
+        height = field.Float(default=1.0)
+        area = field.computed(lambda self: self.width * self.height)
+
+    r = Rect(uuid="r1", width=3.0, height=4.0)
+    assert r.area == 12.0
+
+    r.width = 5.0
+    assert r.area == 20.0
+
+
+def test_computed_field_immutable():
+    class Rect(Model):
+        uuid = field.identifier()
+        width = field.Float()
+        area = field.computed(lambda self: self.width * 2)
+
+    r = Rect(uuid="r1", width=3.0)
+    try:
+        r.area = 99.0
+        assert False, "should raise"
+    except AttributeError:
+        pass
+
+
 def test_identity_map_snapshot():
     class Node(Model):
         uuid = field.identifier()
@@ -165,3 +193,18 @@ def test_enum_field_accepts_valid_value():
     item = Item(uuid="e3", color="red")
     item.color = "green"
     assert item.color == "green"
+
+
+def test_computed_field_skipped_in_snapshot():
+    class Rect(Model):
+        uuid = field.identifier()
+        width = field.Float(default=1.0)
+        height = field.Float(default=1.0)
+        area = field.computed(lambda self: self.width * self.height)
+
+    r = Rect(uuid="r1", width=3.0, height=4.0)
+    snap = r.snapshot()
+    assert snap["uuid"] == "r1"
+    assert snap["width"] == 3.0
+    assert snap["height"] == 4.0
+    assert "area" not in snap

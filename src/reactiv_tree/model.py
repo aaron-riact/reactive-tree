@@ -42,16 +42,25 @@ class Model:
 
     def __init__(self, **kwargs: Any) -> None:
         from reaktiv import Signal
+        from reaktiv import computed as reaktiv_computed
 
         self._signals: dict[str, Signal] = {}
         self._patch_handlers: list[Callable[[list[Patch]], None]] = []
         self._identity: IdentityMap | None = None
 
         for name, field_descriptor in self._fields.items():
-            value = kwargs.pop(name, field_descriptor.default)
-            if field_descriptor.is_identifier:
-                _check_identifier(value, name)
-            self._signals[name] = Signal(value, equal=field_descriptor.equal)
+            if field_descriptor.kind == "computed":
+                fn = field_descriptor.compute_fn
+                assert fn is not None
+                _fn: Callable[[Any], Any] = fn
+                self._signals[name] = reaktiv_computed(
+                    lambda: _fn(self)
+                )
+            else:
+                value = kwargs.pop(name, field_descriptor.default)
+                if field_descriptor.is_identifier:
+                    _check_identifier(value, name)
+                self._signals[name] = Signal(value, equal=field_descriptor.equal)
 
         if kwargs:
             raise TypeError(

@@ -60,6 +60,9 @@ class Field:
         if self.is_identifier:
             msg = f"Field {self.name!r} is an identifier and cannot be changed"
             raise AttributeError(msg)
+        if self.kind == "computed":
+            msg = f"Field {self.name!r} is computed and cannot be set directly"
+            raise AttributeError(msg)
         if self.kind == "enum" and self.choices is not None and value not in self.choices:
             msg = f"Value {value!r} not in choices {self.choices}"
             raise ValueError(msg)
