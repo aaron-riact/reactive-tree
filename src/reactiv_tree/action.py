@@ -64,7 +64,17 @@ def collect_patch(p: Patch) -> None:
 
 
 def _flush_action(model: Any, patches: list[Patch], label: str) -> None:
-    """Emit a single composite patch and record in UndoManager."""
+    """Emit a single composite patch and record in UndoManager.
+
+    If a parent action is active, patches are forwarded upward instead
+    of being emitted or recorded — only the outermost action produces
+    output.
+    """
+    outer = _get_collector()
+    if outer is not None:
+        outer.extend(patches)
+        return
+
     serialized = _default_serializer.serialize(patches)
     for handler in model._patch_handlers:
         handler(patches)
