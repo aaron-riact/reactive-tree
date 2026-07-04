@@ -28,6 +28,7 @@ from reactiv_tree.patch import (
     set_default_serializer,
 )
 from reactiv_tree.action import action, UndoManager
+from reactiv_tree.middleware import suppress_field, suppress_kind
 
 __all__ = [
     "Model",
@@ -39,4 +40,6 @@ __all__ = [
     "set_default_serializer",
     "action",
     "UndoManager",
+    "suppress_field",
+    "suppress_kind",
 ]

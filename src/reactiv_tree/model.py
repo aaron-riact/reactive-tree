@@ -47,6 +47,7 @@ class Model:
 
         self._signals: dict[str, Signal] = {}
         self._patch_handlers: list[Callable[[list[Patch]], None]] = []
+        self._middleware: list[Callable[..., Any]] = []
         self._identity: IdentityMap | None = None
         self._undo_manager: UndoManager = UndoManager(self)
 
@@ -79,18 +80,32 @@ class Model:
     def _emit_patches(self, patches: list[Patch]) -> None:
         if not patches:
             return
+
+        # Run through middleware pipeline
+        filtered: list[Patch] = []
+        for p in patches:
+            for mw in self._middleware:
+                p = mw(p, model=self)
+                if p is None:
+                    break
+            if p is not None:
+                filtered.append(p)
+
+        if not filtered:
+            return
+
         # If an action is active, patches are collected instead of emitted
         from reactiv_tree.action import collect_patch
-        for p in patches:
+        for p in filtered:
             collect_patch(p)
         # If no action is active (collect_patch did nothing), emit directly
         from reactiv_tree.action import _get_collector
         if _get_collector() is None:
             for handler in self._patch_handlers:
-                handler(patches)
+                handler(filtered)
         parent = self._resolve_parent()
         if parent is not None:
-            parent._emit_patches(patches)
+            parent._emit_patches(filtered)
 
     def _resolve_parent(self) -> Model | None:
         pid: str | None = None
@@ -106,6 +121,17 @@ class Model:
 
     def on_patch(self, handler: Callable[[list[Patch]], None]) -> None:
         self._patch_handlers.append(handler)
+
+    def add_middleware(
+        self,
+        fn: Callable[..., Any],
+    ) -> None:
+        """Register a middleware function.
+
+        ``fn`` receives ``(patch, *, model=self)`` and must return
+        the (possibly modified) ``Patch`` or ``None`` to suppress it.
+        """
+        self._middleware.append(fn)
 
     def snapshot(self) -> dict[str, Any]:
         """Return a plain-dict snapshot of this node and its subtree."""
