@@ -75,9 +75,11 @@ def _flush_action(model: Any, patches: list[Patch], label: str) -> None:
         outer.extend(patches)
         return
 
-    serialized = _default_serializer.serialize(patches)
-    for handler in model._patch_handlers:
-        handler(patches)
+    for handler, serializer in model._patch_handlers:
+        if serializer is not None:
+            handler(serializer.serialize(patches))
+        else:
+            handler(patches)
 
     inverse = [_invert(p) for p in reversed(patches)]
     um = _get_undo_manager(model)

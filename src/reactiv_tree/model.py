@@ -14,7 +14,7 @@ from typing import Any, Callable, ClassVar
 
 from reactiv_tree.fields import Field
 from reactiv_tree.identity import IdentityMap
-from reactiv_tree.patch import Patch
+from reactiv_tree.patch import Patch, PatchSerializer
 
 
 class Model:
@@ -46,7 +46,9 @@ class Model:
         from reactiv_tree.action import UndoManager
 
         self._signals: dict[str, Signal] = {}
-        self._patch_handlers: list[Callable[[list[Patch]], None]] = []
+        self._patch_handlers: list[tuple[
+            Callable[[Any], None], PatchSerializer | None
+        ]] = []
         self._middleware: list[Callable[..., Any]] = []
         self._identity: IdentityMap | None = None
         self._undo_manager: UndoManager = UndoManager(self)
@@ -101,8 +103,11 @@ class Model:
         # If no action is active (collect_patch did nothing), emit directly
         from reactiv_tree.action import _get_collector
         if _get_collector() is None:
-            for handler in self._patch_handlers:
-                handler(filtered)
+            for handler, serializer in self._patch_handlers:
+                if serializer is not None:
+                    handler(serializer.serialize(filtered))
+                else:
+                    handler(filtered)
         parent = self._resolve_parent()
         if parent is not None:
             parent._emit_patches(filtered)
@@ -119,8 +124,19 @@ class Model:
             return None
         return self._identity.resolve(pid)
 
-    def on_patch(self, handler: Callable[[list[Patch]], None]) -> None:
-        self._patch_handlers.append(handler)
+    def on_patch(
+        self,
+        handler: Callable[[Any], None],
+        *,
+        serializer: PatchSerializer | None = None,
+    ) -> None:
+        """Subscribe to patches from this node and its subtree.
+
+        ``handler`` receives a list of ``Patch`` objects by default.
+        If *serializer* is provided, patches are serialised before
+        delivery (e.g. ``JsonPatchSerializer()`` for RFC 6902 format).
+        """
+        self._patch_handlers.append((handler, serializer))
 
     def add_middleware(
         self,
