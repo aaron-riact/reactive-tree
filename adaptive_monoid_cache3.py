@@ -1,94 +1,52 @@
+from typing import Any, Callable, Iterable, Tuple
+
+
 class Jump:
-    def __init__(self,
-                 end_pos: int,
-                 state,
-                 consumed):
+    __slots__ = ('end_pos', 'state', 'consumed')
+
+    def __init__(self, end_pos: int, state: Any, consumed: Tuple[Any, ...]):
         self.end_pos = end_pos
         self.state = state
         self.consumed = consumed
 
-    def __repr__(self):
-        return f"Jump({self.consumed} -> {self.end_pos}, {self.state})"
-
 
 class AdaptiveMonoidCache:
 
-    def __init__(self, op, identity):
+    def __init__(self, op: Callable[[Any, Any], Any], identity: Any):
         self.op = op
         self.identity = identity
+        self.jump_cache: dict[Tuple[int, Any], Jump] = {}
 
-        # (position, running_state) -> Jump
-        self.jump_cache = {}
-
-    def reduce(self, values):
-
+    def reduce(self, values: Iterable[Any]) -> Any:
         values = tuple(values)
-
         pos = 0
         state = self.identity
 
         while pos < len(values):
-
-            print()
-            print(f"pos={pos} state={state}")
-
             key = (pos, state)
 
-            #
-            # Can we jump?
-            #
             if key in self.jump_cache:
-
                 jump = self.jump_cache[key]
 
-                print("JUMP", jump)
+                if values[pos:jump.end_pos] == jump.consumed:
+                    pos = jump.end_pos
+                    state = jump.state
+                    continue
 
-                pos = jump.end_pos
-                state = jump.state
-                continue
-
-            #
-            # No jump.
-            #
-
-            print("MISS")
+                del self.jump_cache[key]
 
             start_pos = pos
             start_state = state
 
-            #
-            # Build until we reconnect.
-            #
-
             while pos < len(values):
-
-                old = state
                 state = self.op(state, values[pos])
-
-                print(
-                    f"  {old} + {values[pos]} -> {state}"
-                )
-
                 pos += 1
 
-                #
-                # Have we reached a known jump?
-                #
-
                 if (pos, state) in self.jump_cache:
-                    print("  RECONNECTED")
                     break
 
-            #
-            # Store what we learned.
-            #
-
-            self.jump_cache[
-                (start_pos, start_state)
-            ] = Jump(
-                pos,
-                state,
-                values[start_pos:pos]
+            self.jump_cache[(start_pos, start_state)] = Jump(
+                pos, state, values[start_pos:pos]
             )
 
         return state
