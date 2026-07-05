@@ -4,13 +4,20 @@ class CoalescingCache:
     """Caches associative ops over a sequence, coalescing stable intervals."""
 
     def __init__(self, op: Callable):
-        self.op = op
+        self._op_impl = op
         self._segs: dict[tuple[int, int], object] = {}   # (i,j) → combined
         self._snap: list | None = None                     # previous values
+        self.ops_done: int = 0                             # matmuls this compute()
+        self.op = self._wrap_op
+
+    def _wrap_op(self, a, b):
+        self.ops_done += 1
+        return self._op_impl(a, b)
 
     def compute(self, xs: list) -> object:
         if not xs:
             raise ValueError("empty")
+        self.ops_done = 0
 
         # 1. fast path
         if self._snap == xs:

@@ -1,6 +1,9 @@
 """Tests for CoalescingCache — monoid caching with interval coalescing."""
 
 import operator
+import sys
+sys.path.insert(0, __file__.rsplit("/", 2)[0])
+
 from monoid_cache import CoalescingCache
 
 
