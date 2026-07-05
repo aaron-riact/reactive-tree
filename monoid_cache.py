@@ -54,9 +54,21 @@ class CoalescingCache:
             self._segs.clear()
             return
         changes = {i for i, (a, b) in enumerate(zip(self._snap, xs)) if a != b}
-        dirty = {k for k in self._segs for c in changes if k[0] <= c < k[1]}
-        for k in dirty:
-            del self._segs[k]
+        if not changes:
+            return
+        new_segs = {}
+        for (s, e), v in sorted(self._segs.items()):
+            seg_changes = sorted(c for c in changes if s <= c < e)
+            if not seg_changes:
+                new_segs[(s, e)] = v
+                continue
+            first = seg_changes[0]
+            if first > s:
+                cur = self._snap[s]
+                for i in range(s + 1, first):
+                    cur = self.op(cur, self._snap[i])
+                new_segs[(s, first)] = cur
+        self._segs = new_segs
 
     def _find(self, idx: int):
         for (s, e), v in list(self._segs.items()):
@@ -65,18 +77,7 @@ class CoalescingCache:
         return None
 
     def _coalesce(self):
-        while True:
-            keys = sorted(self._segs)
-            merged = False
-            for i in range(len(keys) - 1):
-                if keys[i][1] == keys[i+1][0]:
-                    v = self.op(self._segs[keys[i]], self._segs[keys[i+1]])
-                    del self._segs[keys[i]], self._segs[keys[i+1]]
-                    self._segs[(keys[i][0], keys[i+1][1])] = v
-                    merged = True
-                    break
-            if not merged:
-                break
+        pass
 
     def _full(self):
         keys = sorted(self._segs)
@@ -102,16 +103,16 @@ class CoalescingCache:
             self._print_bar(segs, xs)
 
     def _print_bar(self, segs, xs):
-        bar, i = [], 0
+        chars, labels, gap = [], [], False
         for s, e in segs:
-            if s > i:
-                bar.append((" ", s - i, "…"))   # gap = changed
-            bar.append(("▬", e - s, str(self._segs[(s, e)])))
-            i = e
-        for ch, n, _ in bar:
-            print(f"    {ch * n}", end="")
-        print()
-        for ch, n, lbl in bar:
-            mid = max(n // 2, 0)
-            print(f"    {' ' * mid}{lbl}{' ' * (n - mid - len(lbl))}", end="")
-        print()
+            if chars:
+                chars.append(" ")
+                labels.append(" ")
+            chars.append("▬" * (e - s))
+            lbl = str(self._segs[(s, e)])
+            mid = (e - s) // 2
+            padding = max(0, (e - s) - len(lbl))
+            pivot = max(0, mid - len(lbl) // 2)
+            labels.append(" " * pivot + lbl + " " * (padding - pivot))
+        print("    " + "".join(chars))
+        print("    " + "".join(labels))
