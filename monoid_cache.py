@@ -62,12 +62,20 @@ class CoalescingCache:
             if not seg_changes:
                 new_segs[(s, e)] = v
                 continue
-            first = seg_changes[0]
-            if first > s:
-                cur = self._snap[s]
-                for i in range(s + 1, first):
+            # keep all unchanged sub-ranges: prefix between changes, suffix after last
+            cut = s
+            for c in seg_changes:
+                if c > cut:
+                    cur = self._snap[cut]
+                    for i in range(cut + 1, c):
+                        cur = self.op(cur, self._snap[i])
+                    new_segs[(cut, c)] = cur
+                cut = c + 1
+            if cut < e:
+                cur = self._snap[cut]
+                for i in range(cut + 1, e):
                     cur = self.op(cur, self._snap[i])
-                new_segs[(s, first)] = cur
+                new_segs[(cut, e)] = cur
         self._segs = new_segs
 
     def _find(self, idx: int):
