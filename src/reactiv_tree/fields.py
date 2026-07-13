@@ -258,7 +258,13 @@ def _to_uuid_list(items: list[Any]) -> list[str]:
 
     Model objects are unwrapped via ``_my_uuid()`` (reactive models)
     or ``.uuid`` (NamedTuples); raw strings pass through unchanged.
+
+    If a model object is not currently registered in the identity map
+    (e.g. it was detached), it is automatically re-registered — this
+    enables transparent re-attachment.
     """
+    from reactiv_tree.identity import IdentityMap as _IM
+
     result: list[str] = []
     for item in items:
         if isinstance(item, str):
@@ -268,7 +274,12 @@ def _to_uuid_list(items: list[Any]) -> list[str]:
             if uid is None and hasattr(item, "uuid"):
                 uid = item.uuid
             if uid:
-                result.append(str(uid))
+                uid_str = str(uid)
+                # Re-register detached nodes transparently
+                identity = _IM.get_instance()
+                if identity.resolve(uid_str) is None:
+                    identity.register(uid_str, item)
+                result.append(uid_str)
     return result
 
 

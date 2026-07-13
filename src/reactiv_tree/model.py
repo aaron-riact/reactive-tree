@@ -190,6 +190,30 @@ class Model:
         from reactiv_tree.snapshot import get_snapshot
         return get_snapshot(self)
 
+    def detach(self) -> None:
+        """Remove this node from its parent and the identity map without
+        destroying it or its descendants.
+
+        Unlike ``delete()``, the node's subtree is preserved in the
+        identity map — the node can be re-attached to a new parent later.
+
+        After detach, the node has no parent and is not findable via
+        ``resolve()`` until re-attached.
+        """
+        from reactiv_tree.patch import emit_set_field
+
+        # 1. Remove from parent (this emits a patch for the children list
+        #    change and clears the Parent() field via _sync_parent_refs).
+        parent = self._resolve_parent()
+        if parent is not None:
+            _remove_child_by_uuid(parent, self._my_uuid())
+
+        # 2. Unregister from identity map.
+        if self._identity is not None:
+            uid = self._signals.get("uuid")
+            if uid is not None:
+                self._identity.unregister(uid.get())
+
     def delete(self) -> None:
         """Remove this node and its subtree from the tree.
 

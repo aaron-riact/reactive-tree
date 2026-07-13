@@ -222,6 +222,132 @@ def test_parent_field_in_snapshot():
     assert snap["parent"] == "p1"
 
 
+def test_detach_leaf_node():
+    class Node(Model):
+        uuid = field.identifier()
+        name = field.String()
+        children = field.Children(lambda: Node)
+
+    parent = Node(uuid="parent", name="parent")
+    child = Node(uuid="c1", name="child")
+    parent.children = ["c1"]
+
+    assert parent.children == [child]
+
+    child.detach()
+
+    # Removed from parent
+    assert parent.children == []
+    # Removed from identity map
+    assert child.resolve("c1") is None
+    # Child object still alive
+    assert child.name == "child"
+
+
+def test_detach_with_children():
+    class SceneNode(Model):
+        uuid = field.identifier()
+        name = field.String()
+        parent = field.Parent()
+        children = field.Children(lambda: SceneNode)
+
+    root = SceneNode(uuid="root", name="root")
+    group = SceneNode(uuid="group", name="group")
+    child_a = SceneNode(uuid="a", name="A")
+    child_b = SceneNode(uuid="b", name="B")
+    root.children = ["group"]
+    group.children = ["a", "b"]
+
+    group.detach()
+
+    # Group removed from parent
+    assert root.children == []
+    # Group gone from identity map
+    assert root.resolve("group") is None
+    # Children still in identity map (not cascade-deleted)
+    assert root.resolve("a") is child_a
+    assert root.resolve("b") is child_b
+    # Children still findable through the group
+    assert group.children == [child_a, child_b]
+
+
+def test_detach_and_re_attach():
+    class SceneNode(Model):
+        uuid = field.identifier()
+        name = field.String()
+        parent = field.Parent()
+        children = field.Children(lambda: SceneNode)
+
+    root = SceneNode(uuid="root", name="root")
+    child = SceneNode(uuid="c1", name="child")
+    root.children = ["c1"]
+
+    assert child.parent == "root"
+
+    child.detach()
+
+    assert child.parent is None
+    assert root.children == []
+
+    # Re-attach to the same parent
+    root.children = [child]
+    assert root.children == [child]
+    assert child.parent == "root"
+    assert root.resolve("c1") is child
+
+
+def test_detach_and_re_attach_to_different_parent():
+    class SceneNode(Model):
+        uuid = field.identifier()
+        name = field.String()
+        parent = field.Parent()
+        children = field.Children(lambda: SceneNode)
+
+    old_parent = SceneNode(uuid="old", name="old")
+    new_parent = SceneNode(uuid="new", name="new")
+    child = SceneNode(uuid="c1", name="child")
+    old_parent.children = ["c1"]
+
+    child.detach()
+    new_parent.children = [child]
+
+    assert old_parent.children == []
+    assert new_parent.children == [child]
+    assert child.parent == "new"
+
+
+def test_detach_no_parent():
+    """Detaching a root node (no parent) just unregisters it."""
+    class Node(Model):
+        uuid = field.identifier()
+        name = field.String()
+
+    n = Node(uuid="n1", name="orphan")
+    assert n.resolve("n1") is n
+
+    n.detach()
+    assert n.resolve("n1") is None
+    assert n.name == "orphan"  # Still alive
+
+
+def test_detach_twice_is_safe():
+    class Node(Model):
+        uuid = field.identifier()
+
+    n = Node(uuid="n1")
+    n.detach()
+    n.detach()  # Should not raise
+
+
+def test_detach_after_delete_is_safe():
+    class Node(Model):
+        uuid = field.identifier()
+
+    n = Node(uuid="n1")
+    n.delete()
+    n.detach()  # Should not raise
+
+
 def test_delete_leaf_node():
     class Node(Model):
         uuid = field.identifier()
