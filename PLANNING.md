@@ -349,3 +349,214 @@ Key integration points:
    reading field values during serialization.
 4. **`identifier()` fields are immutable after `__init__`** — setting raises error.
 5. **All `Children()` references go through IdentityMap** — no dangling refs.
+
+---
+
+## mobx-keystone Ideas to Adopt
+
+Features from [mobx-keystone](https://mobx-keystone.js.org) worth adopting in
+reactiv-tree, roughly ordered by impact.
+
+### High Priority
+
+#### 1. Detach / Re-attach
+
+`node.detach()` removes a node from its parent and the IdentityMap without
+destroying it. `parent.children.append(node)` re-attaches a detached node.
+
+**Why:** Tupleo needs to reparent scene nodes. Currently only `delete()` exists
+— destructive.
+
+**Files:**
+- `model.py` — add `detach()` method
+- `patch.py` — maybe `emit_detach` / `emit_attach` patches
+- `fields.py` — `Children.__set__` must accept detached nodes
+- `identity.py` — unregister on detach, re-register on attach
+- Tests in `test_basic.py`
+
+**Key consideration:** detached node's subtree is frozen (no parent to forward
+patches to). On re-attach, it resumes.
+
+---
+
+#### 2. Root Store + Lifecycle Hooks
+
+```python
+class RootStore(Model):
+    pass
+
+# Models can optionally define:
+def on_attach(self, root: RootStore): ...
+def on_detach(self): ...
+```
+
+Fires when a node enters/exits a RootStore tree. `get_root(node) → RootStore`
+for O(1) root lookup.
+
+**Why:** Currently models just exist in the IdentityMap with no lifecycle.
+Tupleo's scene needs to start/stop WebSocket subscriptions when nodes are
+added/removed.
+
+**Files:**
+- `model.py` — add `_root_store` ref, `on_attach`/`on_detach` hooks,
+  `get_root()`
+- `root_store.py` — new file (or keep it in model.py)
+- `__init__.py` — export `RootStore`, `get_root`
+- `action.py` — ensure attach/detach hooks fire correctly inside actions
+- Tests in `test_basic.py`
+
+**Key consideration:** recursive — on attach, fire `on_attach` for every
+descendant. Same for detach.
+
+---
+
+#### 3. Snapshot Pre/Post Processors
+
+```python
+class MyModel(Model):
+    class Meta:
+        from_snapshot_processor = staticmethod(transform_in)
+        to_snapshot_processor = staticmethod(transform_out)
+```
+
+Or per-field:
+```python
+version = Int().with_snapshot_processor(
+    from_snapshot=lambda v: int(v.split(".")[0]),
+    to_snapshot=lambda v: f"v{v}",
+)
+```
+
+**Why:** Data migration. When Tupleo changes a model's schema, old YAML
+snapshots need transforming on load without breaking existing data.
+
+**Files:**
+- `snapshot.py` — add processor hooks in `get_snapshot`/`apply_snapshot`
+- `fields.py` — add `with_snapshot_processor()` modifier
+- `model.py` — add Meta-class processor support
+- Tests in `test_snapshot.py`
+
+---
+
+#### 4. Cross-Tree References (`Ref`)
+
+```python
+material = Ref(lambda: Material)  # stores UUID, resolves to Material instance
+```
+
+`ref.uuid` — raw UUID. `ref.node` — resolved model (`None` if dead ref).
+Auto-nullifies when target is deleted.
+
+**Why:** Tupleo's nodes reference materials, textures, animations that aren't
+direct children. Currently users write `self.scene.resolve(uuid)` manually. A
+declarative `Ref` makes this type-safe and self-healing.
+
+**Files:**
+- `fields.py` — add `Ref()` descriptor
+- `model.py` — `delete()` must nullify refs pointing to deleted node
+- `identity.py` — optional ref-tracking for O(1) reverse lookup
+- Tests in `test_basic.py`
+
+**Key consideration:** refs create a second graph alongside the parent/child
+tree. Must handle cycles in snapshot (use `seen` set).
+
+---
+
+### Medium Priority
+
+#### 5. Value-Type Models
+
+```python
+class Color(Model, value_type=True):
+    r = Float()
+    g = Float()
+    b = Float()
+```
+
+Models that auto-clone when assigned to multiple parents instead of erroring.
+
+**Why:** `Transform(position, rotation, scale)` in Tupleo are naturally
+shared-by-value. Without this, users must `copy.deepcopy` before reuse.
+
+**Files:**
+- `model.py` — add `value_type: bool` to metaclass or `__init_subclass__`
+- `fields.py` — `__set__` and `Children.__set__` check `value_type` and clone
+- `snapshot.py` — value-type nodes are always serialized inline (no `$ref`)
+- `identity.py` — skip registration for value-type models? Or register but
+  allow clones? Needs design.
+
+---
+
+#### 6. Runtime Type Checking
+
+```python
+title = String(runtime_check=True)    # raises on non-str
+count = Int(min=0, max=100)           # range check
+```
+
+Or a separate `tProp`-style API:
+```python
+from reactiv_tree import tProp, types as t
+title = tProp(t.string)
+```
+
+**Why:** Catches corrupt snapshots and programmer errors early. Python type
+hints aren't enforced at runtime.
+
+**Files:**
+- `fields.py` — add `validate(value)` method per field, `runtime_check` kwarg
+- `model.py` — call `field.validate()` in `__setattr__` if runtime_check
+- `snapshot.py` — validate during `apply_snapshot`
+- Tests in `test_basic.py`
+
+**Key consideration:** must be opt-in per field (don't break existing code).
+Keep it simple — no need for a full type system like zod or `tProp`.
+
+---
+
+#### 7. Sandboxes
+
+```python
+with sandbox(root) as preview:
+    preview.some_node.name = "test"
+    send_preview(preview.snapshot())
+```
+
+Context manager that clones the tree for isolated experiments.
+
+**Why:** Tupleo's "preview mode" — user edits in a scratch space, sees result,
+commits or discards.
+
+**Files:**
+- `sandbox.py` — new file
+- `model.py` — hook for deep-clone support
+- `snapshot.py` — clone via snapshot + apply
+- `__init__.py` — export `sandbox`
+- Tests in `test_action.py`
+
+---
+
+### Lower Priority (Future)
+
+| Idea | Why Not Now |
+|------|------------|
+| **Action serialization/replay** | Patches already capture changes; action serialization adds complexity without immediate need. Revisit if collaborative editing is needed. |
+| **Mixins** | Python multiple inheritance already works. mobx-keystone needs mixins because TS has single inheritance. |
+| **Drafts** | `snapshot()` + `apply_snapshot()` covers the same use case. |
+| **Computed trees** | Niche. `computed` fields on individual models suffice. |
+| **Frozen data** | User can store plain dicts. No observable leaf needed. |
+| **Async flows** | Python has native `async/await`; JS generators are the limitation mobx-keystone solves. Not a problem here. |
+| **Contexts (DI)** | Overengineering for now. Pass dependencies through `__init__`. |
+
+---
+
+### Suggested Implementation Order
+
+These don't depend on each other, so order is driven by Tupleo's needs:
+
+1. **Detach** — smallest change, immediately useful for reparenting
+2. **Root store + lifecycle** — unlocks `on_attach`/`on_detach` for WS
+3. **Snapshot processors** — needed before migration touches existing data
+4. **References** — replaces ad-hoc `resolve()` calls in app code
+5. **Value types** + **Runtime checking** — quality-of-life, add when needed
+6. **Sandboxes** — nice-to-have for preview mode
