@@ -215,6 +215,75 @@ def computed(fn: Callable[[Any], Any]) -> Field:
 # ── Internal helpers ──────────────────────────────────────────────────────
 
 
+# ── Root store propagation ─────────────────────────────────────────────────────
+
+
+def _propagate_root_store(child_uuid: str, parent: Any) -> None:
+    """Propagate *parent*'s root store to *child_uuid* and its descendants.
+
+    Sets ``_root_store`` and fires ``on_attach`` on the child subtree.
+    """
+    parent_root = getattr(parent, '_root_store', None)
+    if parent_root is None:
+        return
+    child = _resolve_child(child_uuid)
+    if child is None:
+        return
+    _recursive_attach(child, parent_root)
+
+
+def _recursive_attach(node: Any, root_store: Any) -> None:
+    """Walk subtree setting ``_root_store`` and calling ``on_attach``."""
+    node._root_store = root_store
+    if callable(getattr(node, 'on_attach', None)):
+        node.on_attach(root_store)
+    for name, fd in type(node)._fields.items():
+        if fd.kind == "children":
+            child_uuids = getattr(node, '_signals', {}).get(name)
+            if child_uuids is not None:
+                for cid in child_uuids.get():
+                    child = _resolve_child(cid)
+                    if child is not None:
+                        _recursive_attach(child, root_store)
+
+
+def _clear_root_store(child_uuid: str, parent: Any) -> None:
+    """Clear root store from *child_uuid* and its descendants.
+
+    Fires ``on_detach`` and sets ``_root_store`` to ``None``.
+    """
+    child = _resolve_child(child_uuid)
+    if child is None:
+        return
+    _recursive_detach(child)
+
+
+def _clear_root_store_node(node: Any) -> None:
+    """Clear root store from *node* and its descendants (fires on_detach)."""
+    _recursive_detach(node)
+
+
+def _recursive_detach(node: Any) -> None:
+    """Walk subtree clearing ``_root_store`` and calling ``on_detach``."""
+    prev = getattr(node, '_root_store', None)
+    node._root_store = None
+    if prev is not None and callable(getattr(node, 'on_detach', None)):
+        node.on_detach()
+    for name, fd in type(node)._fields.items():
+        if fd.kind == "children":
+            child_uuids = getattr(node, '_signals', {}).get(name)
+            if child_uuids is not None:
+                for cid in child_uuids.get():
+                    child = _resolve_child(cid)
+                    if child is not None:
+                        _recursive_detach(child)
+
+
+def _resolve_child(uuid: str) -> Any | None:
+    from reactiv_tree.identity import IdentityMap as _IM
+    return _IM.get_instance().resolve(uuid)
+
+
 def _sync_parent_refs(
     parent: Any,
     old_children: list[str],
@@ -233,10 +302,12 @@ def _sync_parent_refs(
         if not cid:
             continue
         _set_parent_field(cid, parent_uid)
+        _propagate_root_store(cid, parent)
     for cid in removed:
         if not cid:
             continue
         _set_parent_field(cid, None)
+        _clear_root_store(cid, parent)
 
 
 def _set_parent_field(child_uuid: str, parent_uuid: str | None) -> None:

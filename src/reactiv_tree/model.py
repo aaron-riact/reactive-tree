@@ -52,6 +52,7 @@ class Model:
         self._middleware: list[Callable[..., Any]] = []
         self._identity: IdentityMap | None = None
         self._undo_manager: UndoManager = UndoManager(self)
+        self._root_store: Model | None = None  # set by RootStore or propagation
 
         has_computed = any(
             fd.kind == "computed" for fd in self._fields.values()
@@ -200,7 +201,11 @@ class Model:
         After detach, the node has no parent and is not findable via
         ``resolve()`` until re-attached.
         """
-        from reactiv_tree.patch import emit_set_field
+        from reactiv_tree.fields import _clear_root_store_node
+
+        # 0. Clear root store from self and descendants (fires on_detach).
+        if self._root_store is not None:
+            _clear_root_store_node(self)
 
         # 1. Remove from parent (this emits a patch for the children list
         #    change and clears the Parent() field via _sync_parent_refs).
@@ -295,6 +300,39 @@ def _remove_child_by_uuid(parent: Any, child_uuid: str | None) -> None:
             updated = [c for c in current if c != child_uuid]
             setattr(parent, name, updated)
             return
+
+
+# ── Root Store ────────────────────────────────────────────────────────────────
+
+
+class RootStore(Model):
+    """Root of a model tree.
+
+    Models in a ``RootStore``'s subtree receive lifecycle hooks
+    (``on_attach`` / ``on_detach``) and can be located via ``get_root()``.
+
+    Subclass and add fields like any other ``Model``::
+
+        class AppRoot(RootStore):
+            uuid = field.identifier()
+            children = field.Children(lambda: SceneNode)
+    """
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._root_store = self
+
+
+def get_root(node: Model) -> RootStore | None:
+    """Return the nearest ``RootStore`` ancestor of *node*, or ``None``.
+
+    If *node* is itself a ``RootStore``, returns *node*.
+    """
+    root = getattr(node, '_root_store', None)
+    return root if isinstance(root, RootStore) else None
+
+
+# ── Internal helpers ──────────────────────────────────────────────────────────
 
 
 def _check_identifier(value: Any, name: str) -> None:

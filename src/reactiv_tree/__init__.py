@@ -18,7 +18,7 @@ Typical usage::
     print(todo.snapshot())  # → {"uuid": "1", "title": "Write docs", "done": True}
 """
 
-from reactiv_tree.model import Model
+from reactiv_tree.model import Model, RootStore, get_root
 from reactiv_tree import fields
 from reactiv_tree.patch import (
     Patch,
@@ -34,6 +34,8 @@ from reactiv_tree.middleware import suppress_field, suppress_kind
 
 __all__ = [
     "Model",
+    "RootStore",
+    "get_root",
     "fields",
     "Patch",
     "PatchSerializer",
