@@ -357,9 +357,17 @@ Key integration points:
 Features from [mobx-keystone](https://mobx-keystone.js.org) worth adopting in
 reactiv-tree, roughly ordered by impact.
 
+### Completed (branch `mobx-keystone-features`)
+
+| # | Feature | Commit | What |
+|---|---------|--------|------|
+| 1 | **Detach / Re-attach** | `6f2d4a4` | `model.detach()` removes from parent + ID map without destroying subtree; re-attach via `parent.children = [node]` auto-re-registers |
+| 2 | **RootStore + lifecycle hooks** | `4878713` | `RootStore` base class, `on_attach(root)` / `on_detach()` hooks, recursive propagation through children, `get_root()` |
+| 3 | **Snapshot pre/post processors** | `8bc91df` | Per-field `Field.with_snapshot_processor()` + per-model `Meta.from_snapshot_processor` / `Meta.to_snapshot_processor` for data migration |
+
 ### High Priority
 
-#### 1. Detach / Re-attach
+#### 4. Cross-Tree References (`Ref`)
 
 `node.detach()` removes a node from its parent and the IdentityMap without
 destroying it. `parent.children.append(node)` re-attaches a detached node.
@@ -379,66 +387,7 @@ patches to). On re-attach, it resumes.
 
 ---
 
-#### 2. Root Store + Lifecycle Hooks
-
-```python
-class RootStore(Model):
-    pass
-
-# Models can optionally define:
-def on_attach(self, root: RootStore): ...
-def on_detach(self): ...
-```
-
-Fires when a node enters/exits a RootStore tree. `get_root(node) → RootStore`
-for O(1) root lookup.
-
-**Why:** Currently models just exist in the IdentityMap with no lifecycle.
-Tupleo's scene needs to start/stop WebSocket subscriptions when nodes are
-added/removed.
-
-**Files:**
-- `model.py` — add `_root_store` ref, `on_attach`/`on_detach` hooks,
-  `get_root()`
-- `root_store.py` — new file (or keep it in model.py)
-- `__init__.py` — export `RootStore`, `get_root`
-- `action.py` — ensure attach/detach hooks fire correctly inside actions
-- Tests in `test_basic.py`
-
-**Key consideration:** recursive — on attach, fire `on_attach` for every
-descendant. Same for detach.
-
----
-
-#### 3. Snapshot Pre/Post Processors
-
-```python
-class MyModel(Model):
-    class Meta:
-        from_snapshot_processor = staticmethod(transform_in)
-        to_snapshot_processor = staticmethod(transform_out)
-```
-
-Or per-field:
-```python
-version = Int().with_snapshot_processor(
-    from_snapshot=lambda v: int(v.split(".")[0]),
-    to_snapshot=lambda v: f"v{v}",
-)
-```
-
-**Why:** Data migration. When Tupleo changes a model's schema, old YAML
-snapshots need transforming on load without breaking existing data.
-
-**Files:**
-- `snapshot.py` — add processor hooks in `get_snapshot`/`apply_snapshot`
-- `fields.py` — add `with_snapshot_processor()` modifier
-- `model.py` — add Meta-class processor support
-- Tests in `test_snapshot.py`
-
----
-
-#### 4. Cross-Tree References (`Ref`)
+#### 1. Cross-Tree References (`Ref`)
 
 ```python
 material = Ref(lambda: Material)  # stores UUID, resolves to Material instance
@@ -464,7 +413,7 @@ tree. Must handle cycles in snapshot (use `seen` set).
 
 ### Medium Priority
 
-#### 5. Value-Type Models
+#### 2. Value-Type Models
 
 ```python
 class Color(Model, value_type=True):
@@ -487,7 +436,7 @@ shared-by-value. Without this, users must `copy.deepcopy` before reuse.
 
 ---
 
-#### 6. Runtime Type Checking
+#### 3. Runtime Type Checking
 
 ```python
 title = String(runtime_check=True)    # raises on non-str
@@ -514,7 +463,7 @@ Keep it simple — no need for a full type system like zod or `tProp`.
 
 ---
 
-#### 7. Sandboxes
+#### 4. Sandboxes
 
 ```python
 with sandbox(root) as preview:
@@ -550,13 +499,9 @@ commits or discards.
 
 ---
 
-### Suggested Implementation Order
+### Suggested Implementation Order (Remaining)
 
-These don't depend on each other, so order is driven by Tupleo's needs:
-
-1. **Detach** — smallest change, immediately useful for reparenting
-2. **Root store + lifecycle** — unlocks `on_attach`/`on_detach` for WS
-3. **Snapshot processors** — needed before migration touches existing data
-4. **References** — replaces ad-hoc `resolve()` calls in app code
-5. **Value types** + **Runtime checking** — quality-of-life, add when needed
-6. **Sandboxes** — nice-to-have for preview mode
+1. **References** — replaces ad-hoc `resolve()` calls in app code
+2. **Value types** — auto-clone when shared across parents
+3. **Runtime checking** — opt-in validation on field write / snapshot apply
+4. **Sandboxes** — nice-to-have for edit preview
