@@ -66,7 +66,10 @@ def get_snapshot(
                     kids.append(child_snap)
             result[name] = kids
         elif field_desc.kind in _FIELD_TYPES:
-            result[name] = _read_field(node, name)
+            value = _read_field(node, name)
+            if field_desc.to_snapshot is not None:
+                value = field_desc.to_snapshot(value)
+            result[name] = value
         elif field_desc.kind == "submodel":
             sub = _read_field(node, name)
             if sub is not None:
@@ -75,6 +78,14 @@ def get_snapshot(
 
     if uid is not None:
         result["uuid"] = uid
+
+    # Per-model to_snapshot processor
+    meta = getattr(type(node), 'Meta', None)
+    if meta is not None:
+        to_snapshot = getattr(meta, 'to_snapshot_processor', None)
+        if to_snapshot is not None:
+            result = to_snapshot(result, node)
+
     return result
 
 
@@ -91,6 +102,13 @@ def apply_snapshot(
     ``factory``, or the ``model_registry`` if provided (maps field name
     to model class).
     """
+    # Per-model from_snapshot processor
+    meta = getattr(type(node), 'Meta', None)
+    if meta is not None:
+        from_snapshot = getattr(meta, 'from_snapshot_processor', None)
+        if from_snapshot is not None:
+            data = from_snapshot(data)
+
     # First pass: set scalar fields and resolve/create child nodes.
     # Defer children-list assignment until all child subtrees exist.
     pending_children: dict[str, list[str]] = {}
@@ -109,6 +127,9 @@ def apply_snapshot(
             if sub is not None and isinstance(value, dict):
                 apply_snapshot(sub, value, model_registry=model_registry)
         else:
+            # Per-field from_snapshot processor
+            if field_desc.from_snapshot is not None:
+                value = field_desc.from_snapshot(value)
             setattr(node, name, value)
 
     # Second pass: assign children lists so all subtrees are in the

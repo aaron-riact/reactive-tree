@@ -37,6 +37,8 @@ class Field:
         factory: Callable[[], type] | None = None,
         compute_fn: Callable[[Any], Any] | None = None,
         choices: list[str] | None = None,
+        from_snapshot: Callable[[Any], Any] | None = None,
+        to_snapshot: Callable[[Any], Any] | None = None,
     ) -> None:
         self.default = default
         self.kind = kind
@@ -45,6 +47,32 @@ class Field:
         self.factory = factory
         self.compute_fn = compute_fn
         self.choices = choices
+        self.from_snapshot = from_snapshot
+        self.to_snapshot = to_snapshot
+
+    def with_snapshot_processor(
+        self,
+        *,
+        from_snapshot: Callable[[Any], Any] | None = None,
+        to_snapshot: Callable[[Any], Any] | None = None,
+    ) -> Field:
+        """Return a copy of this field with snapshot processors attached.
+
+        ``from_snapshot`` transforms values when loading from a snapshot.
+        ``to_snapshot`` transforms values when dumping to a snapshot.
+        """
+        new = Field(
+            default=self.default,
+            kind=self.kind,
+            is_identifier=self.is_identifier,
+            equal=self.equal,
+            factory=self.factory,
+            compute_fn=self.compute_fn,
+            choices=self.choices,
+            from_snapshot=from_snapshot or self.from_snapshot,
+            to_snapshot=to_snapshot or self.to_snapshot,
+        )
+        return new
 
     def __set_name__(self, owner: type, name: str) -> None:
         self.name = name
