@@ -21,6 +21,7 @@ from typing import Any, Callable
 
 from reaktiv import Signal
 
+from reactiv_tree import listeners
 from reactiv_tree.patch import emit_set_field
 from reactiv_tree.signals import peek
 
@@ -354,6 +355,7 @@ def _set_parent_field(child_uuid: str, parent_uuid: str | None) -> None:
             sig = child._signals.get(name)
             if sig is not None:
                 sig.set(parent_uuid)
+                listeners.changed()
 
 
 def _to_uuid_list(items: list[Any]) -> list[str]:

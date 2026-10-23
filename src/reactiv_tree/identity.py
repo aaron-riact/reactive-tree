@@ -9,6 +9,8 @@ from __future__ import annotations
 import typing
 from typing import Any
 
+from reactiv_tree import listeners
+
 
 if typing.TYPE_CHECKING:
     pass
@@ -38,17 +40,20 @@ class IdentityMap:
     def reset(cls) -> None:
         """Clear the default instance (for testing)."""
         cls._default = None
+        listeners.changed()
 
     # ── API ───────────────────────────────────────────────────────────
 
     def register(self, uuid: str, model: Any) -> None:
         self._by_uuid[uuid] = model
         self._by_id[id(model)] = uuid
+        listeners.changed()
 
     def unregister(self, uuid: str) -> None:
         model = self._by_uuid.pop(uuid, None)
         if model is not None:
             self._by_id.pop(id(model), None)
+            listeners.changed()
 
     def resolve(self, uuid: str) -> Any | None:
         return self._by_uuid.get(uuid)

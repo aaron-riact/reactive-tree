@@ -12,6 +12,7 @@ from __future__ import annotations
 import typing
 from typing import Any, Callable, ClassVar
 
+from reactiv_tree import listeners
 from reactiv_tree.fields import Field
 from reactiv_tree.identity import IdentityMap
 from reactiv_tree.patch import Patch, PatchSerializer
@@ -58,6 +59,8 @@ class Model:
         self._identity: IdentityMap | None = None
         self._undo_manager: UndoManager = UndoManager(self)
         self._root_store: Model | None = None  # set by RootStore or propagation
+        # (listeners.version(), the models a write here notifies, nearest first)
+        self._notified: tuple[int, tuple[Model, ...]] = (-1, ())
 
         has_computed = any(
             fd.kind == "computed" for fd in self._fields.values()
@@ -125,14 +128,13 @@ class Model:
             _parent._emit_patches(scoped)
             return
 
-        # Walk up to the root. Each level runs its middleware and, outside an
-        # action, its handlers. Inside an action the patches are collected
-        # once, after the walk: collecting at every level recorded a write
-        # once per ancestor.
+        # Each listening model, nearest first, runs its middleware and,
+        # outside an action, its handlers. Inside an action the patches are
+        # collected once, after the walk: collecting at every level recorded
+        # a write once per ancestor.
         from reactiv_tree.action import _get_collector
         collector = _get_collector()
-        node: Model | None = self
-        while node is not None:
+        for node in self._listening_ancestors():
             if node._middleware:
                 filtered: list[Patch] = []
                 for p in patches:
@@ -151,9 +153,27 @@ class Model:
                         handler(serializer.serialize(patches))
                     else:
                         handler(patches)
-            node = node._resolve_parent()
         if collector is not None:
             collector.extend(patches)
+
+    def _listening_ancestors(self) -> tuple[Model, ...]:
+        """This model and its ancestors that have handlers or middleware.
+
+        Walking every ancestor on every write cost a parent lookup per
+        level; the list is kept until a parent link, the identity map or a
+        handler changes (see ``listeners``).
+        """
+        version, nodes = self._notified
+        if version == listeners.version():
+            return nodes
+        found: list[Model] = []
+        node: Model | None = self
+        while node is not None:
+            if node._patch_handlers or node._middleware:
+                found.append(node)
+            node = node._resolve_parent()
+        self._notified = (listeners.version(), tuple(found))
+        return self._notified[1]
 
     def _resolve_parent(self) -> Model | None:
         # Runs once per ancestor on every write, so the parent field is found
@@ -183,6 +203,7 @@ class Model:
         delivery (e.g. ``JsonPatchSerializer()`` for RFC 6902 format).
         """
         self._patch_handlers.append((handler, serializer))
+        listeners.changed()
 
     def add_middleware(
         self,
@@ -194,6 +215,7 @@ class Model:
         the (possibly modified) ``Patch`` or ``None`` to suppress it.
         """
         self._middleware.append(fn)
+        listeners.changed()
 
     def snapshot(self) -> dict[str, Any]:
         """Return a plain-dict snapshot of this node and its subtree."""
