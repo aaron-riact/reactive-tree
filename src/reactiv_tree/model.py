@@ -30,6 +30,7 @@ class Model:
 
     # Collected by __init_subclass__
     _fields: ClassVar[dict[str, Field]] = {}
+    _parent_field: ClassVar[str | None] = None
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
@@ -39,6 +40,9 @@ class Model:
             if isinstance(descriptor, Field):
                 fields[name] = descriptor
         cls._fields = fields
+        cls._parent_field = next(
+            (name for name, f in fields.items() if f.kind == "parent"), None
+        )
 
     def __init__(self, **kwargs: Any) -> None:
         from reaktiv import Signal
@@ -151,14 +155,17 @@ class Model:
             collector.extend(patches)
 
     def _resolve_parent(self) -> Model | None:
-        pid: str | None = None
-        for name, f in type(self)._fields.items():
-            if f.kind == "parent":
-                sig = self._signals.get(name)
-                if sig is not None:
-                    pid = sig.get()
-                break
-        if pid is None or self._identity is None:
+        # Runs once per ancestor on every write, so the parent field is found
+        # once per class and its signal is peeked: a tracked read here would
+        # also make an effect that writes a field depend on its parent link.
+        name = self._parent_field
+        if name is None or self._identity is None:
+            return None
+        sig = self._signals.get(name)
+        if sig is None:
+            return None
+        pid = _peek(sig)
+        if pid is None:
             return None
         return self._identity.resolve(pid)
 
@@ -284,6 +291,16 @@ class Model:
     @property
     def can_redo(self) -> bool:
         return self._undo_manager.can_redo
+
+
+def _peek(sig: Any) -> Any:
+    """A signal's value, read without registering a dependency.
+
+    reaktiv's ``untracked()`` costs about 850 ns against 500 ns for a
+    tracked ``get()``; the write path reads a signal per ancestor, so it
+    reads the value reaktiv keeps instead.
+    """
+    return sig._value
 
 
 def _remove_child_by_uuid(parent: Any, child_uuid: str | None) -> None:
