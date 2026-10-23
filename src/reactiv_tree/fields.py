@@ -19,6 +19,11 @@ from __future__ import annotations
 import typing
 from typing import Any, Callable
 
+from reaktiv import Signal
+
+from reactiv_tree.patch import emit_set_field
+from reactiv_tree.signals import peek
+
 
 if typing.TYPE_CHECKING:
     pass
@@ -113,7 +118,6 @@ class Field:
         if sig is None:
             if self.kind in ("string", "int", "float", "bool", "tuple", "enum"):
                 # Lazy init: create signal from stored value
-                from reaktiv import Signal
                 old = obj.__dict__.get(self.name, self.default)
                 sig = Signal(old, equal=self.equal)
                 obj._signals[self.name] = sig
@@ -124,12 +128,12 @@ class Field:
                 return
         if self.kind == "children":
             value = _to_uuid_list(value)
-        old = sig.get()
+        # Peeked: a write inside an effect must not make the effect depend
+        # on the field it writes.
+        old = peek(sig)
         if old is value:
             return
         sig.set(value)
-        # Emit patch
-        from reactiv_tree.patch import emit_set_field
         patches = emit_set_field(obj, self.name, old, value)
         if patches:
             obj._emit_patches(patches)

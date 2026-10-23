@@ -886,3 +886,28 @@ def test_apply_snapshot_restores_submodel():
     assert node.name == "after"
     assert node.position.x == 99.0
     assert node.position.y == 0.0
+
+
+def test_an_effect_does_not_depend_on_the_field_it_writes():
+    from reaktiv import Effect
+
+    class Pair(Model):
+        uuid = field.identifier()
+        source = field.Int(default=1)
+        doubled = field.Int(default=0)
+        twice = field.computed(lambda s: s.source * 2)  # keeps fields as signals
+
+    pair = Pair(uuid="p")
+    runs = []
+
+    def copy():
+        runs.append(1)
+        pair.doubled = pair.source * 2
+
+    effect = Effect(copy)
+    pair.doubled = 99   # written from outside: the effect read only `source`
+
+    assert len(runs) == 1
+    pair.source = 5
+    assert len(runs) == 2 and pair.doubled == 10
+    effect.dispose()

@@ -15,6 +15,7 @@ from typing import Any, Callable, ClassVar
 from reactiv_tree.fields import Field
 from reactiv_tree.identity import IdentityMap
 from reactiv_tree.patch import Patch, PatchSerializer
+from reactiv_tree.signals import peek
 
 
 class Model:
@@ -164,7 +165,7 @@ class Model:
         sig = self._signals.get(name)
         if sig is None:
             return None
-        pid = _peek(sig)
+        pid = peek(sig)
         if pid is None:
             return None
         return self._identity.resolve(pid)
@@ -291,16 +292,6 @@ class Model:
     @property
     def can_redo(self) -> bool:
         return self._undo_manager.can_redo
-
-
-def _peek(sig: Any) -> Any:
-    """A signal's value, read without registering a dependency.
-
-    reaktiv's ``untracked()`` costs about 850 ns against 500 ns for a
-    tracked ``get()``; the write path reads a signal per ancestor, so it
-    reads the value reaktiv keeps instead.
-    """
-    return sig._value
 
 
 def _remove_child_by_uuid(parent: Any, child_uuid: str | None) -> None:

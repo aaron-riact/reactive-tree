@@ -14,6 +14,8 @@ import typing
 from dataclasses import dataclass
 from typing import Any, Callable, Protocol
 
+from reactiv_tree.signals import peek
+
 
 # ── Internal patch representation ───────────────────────────────────────────
 
@@ -141,7 +143,7 @@ def emit_remove_child(model: Any, field_name: str, child_uuid: str) -> list[Patc
 def _model_uuid(model: Any) -> str | None:
     sig = getattr(model, "_signals", {}).get("uuid")
     if sig is not None:
-        return sig.get()
+        return peek(sig)
     # Submodel: use parent's UUID
     parent = getattr(model, '_submodel_parent', None)
     if parent is not None:
