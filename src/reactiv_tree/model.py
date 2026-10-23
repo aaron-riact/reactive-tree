@@ -120,34 +120,35 @@ class Model:
             _parent._emit_patches(scoped)
             return
 
-        # Run through middleware pipeline
-        filtered: list[Patch] = []
-        for p in patches:
-            for mw in self._middleware:
-                p = mw(p, model=self)
-                if p is None:
-                    break
-            if p is not None:
-                filtered.append(p)
-
-        if not filtered:
-            return
-
-        # If an action is active, patches are collected instead of emitted
-        from reactiv_tree.action import collect_patch
-        for p in filtered:
-            collect_patch(p)
-        # If no action is active (collect_patch did nothing), emit directly
+        # Walk up to the root. Each level runs its middleware and, outside an
+        # action, its handlers. Inside an action the patches are collected
+        # once, after the walk: collecting at every level recorded a write
+        # once per ancestor.
         from reactiv_tree.action import _get_collector
-        if _get_collector() is None:
-            for handler, serializer in self._patch_handlers:
-                if serializer is not None:
-                    handler(serializer.serialize(filtered))
-                else:
-                    handler(filtered)
-        parent = self._resolve_parent()
-        if parent is not None:
-            parent._emit_patches(filtered)
+        collector = _get_collector()
+        node: Model | None = self
+        while node is not None:
+            if node._middleware:
+                filtered: list[Patch] = []
+                for p in patches:
+                    for mw in node._middleware:
+                        p = mw(p, model=node)
+                        if p is None:
+                            break
+                    if p is not None:
+                        filtered.append(p)
+                if not filtered:
+                    return
+                patches = filtered
+            if collector is None:
+                for handler, serializer in node._patch_handlers:
+                    if serializer is not None:
+                        handler(serializer.serialize(patches))
+                    else:
+                        handler(patches)
+            node = node._resolve_parent()
+        if collector is not None:
+            collector.extend(patches)
 
     def _resolve_parent(self) -> Model | None:
         pid: str | None = None

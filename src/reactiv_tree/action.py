@@ -56,13 +56,6 @@ def action(model: Any, label: str = "") -> Iterator[None]:
             _flush_action(model, buf, label)
 
 
-def collect_patch(p: Patch) -> None:
-    """Called by Model._emit_patches when an action is active."""
-    buf = _get_collector()
-    if buf is not None:
-        buf.append(p)
-
-
 def _flush_action(model: Any, patches: list[Patch], label: str) -> None:
     """Emit a single composite patch and record in UndoManager.
 

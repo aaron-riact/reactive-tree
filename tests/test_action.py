@@ -262,3 +262,24 @@ def test_nested_actions_are_absorbed():
     obj.undo()
     assert obj.value == 0  # both mutations reversed
     assert not obj.can_undo
+
+
+def test_action_records_a_deep_write_once():
+    class Node(Model):
+        uuid = field.identifier()
+        name = field.String()
+        parent = field.Parent()
+        children = field.Children(lambda: Node)
+
+    root, mid, leaf = Node(uuid="r"), Node(uuid="m"), Node(uuid="l")
+    root.children = [mid]
+    mid.children = [leaf]
+    batches = []
+    root.on_patch(batches.append)
+
+    with action(root, "rename"):
+        leaf.name = "x"
+
+    # One patch per write, however many ancestors it passes on its way up.
+    assert [len(b) for b in batches] == [1]
+    assert len(root._undo_manager._history[-1].patches) == 1
